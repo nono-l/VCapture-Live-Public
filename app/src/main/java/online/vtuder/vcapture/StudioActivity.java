@@ -179,6 +179,8 @@ public final class StudioActivity extends Activity {
         if(multi && !sr)body.addView(vertical);body.addView(music);
         CheckBox audio=new CheckBox(this);audio.setText(multi?"動画と STUDIO の音を送る":"作品の音を送る");audio.setChecked(true);body.addView(audio);
         CheckBox mic=new CheckBox(this);mic.setText("解説マイクを使う（配信中も切替可）");body.addView(mic);
+        Button effects=new Button(this);effects.setAllCaps(false);effects.setText(VoiceFxDialog.label(this));body.addView(effects);
+        effects.setOnClickListener(v->new VoiceFxDialog(this,()->effects.setText(VoiceFxDialog.label(this))));
         TextView warning=new TextView(this);warning.setTextColor(0xffffb387);
         warning.setText("リハーサルは外部送信なし。自動停止の対象はこのアプリからの送信です。公開範囲やアーカイブは配信先で確認してください。「作品変更」で準備中になり、ファイル選択中も配信を続けます。通常のアプリ切替では停止します。");
         if(multi)warning.setText("リハーサルは外部送信なし。アプリを離れても配信は継続します。終了は上部または通知の「配信停止」で。画面共有の終了だけでは待機に戻ります。");

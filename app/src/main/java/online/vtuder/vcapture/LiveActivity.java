@@ -296,6 +296,8 @@ public final class LiveActivity extends Activity implements Input.Listener {
         add(page,text("音声ミキサー",18,TEXT),19,0);
         meter=add(page,text("入力音  —　　　マイク  —",13,MINT),8,0);
         music=gain("入力音",80,false);voice=gain("解説マイク",100,true);
+        Button effects=add(page,btn(VoiceFxDialog.label(this),null),3,46);effects.setTextColor(MINT);
+        effects.setOnClickListener(v->new VoiceFxDialog(this,()->effects.setText(VoiceFxDialog.label(this))));
         duck=check(page,"話している間、入力音を自動で下げる",true);
         listen=check(page,"端末で作品音を聴く（イヤホン推奨）",false);
         captionBox=add(page,group(false),12,0);add(captionBox,text("テロップ",18,TEXT),0,0);

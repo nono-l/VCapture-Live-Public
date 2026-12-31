@@ -3,6 +3,7 @@ package online.vtuder.vcapture;
 /** The program clock and gains survive changes of microphone. */
 final class Commentary {
     final LiveMic mic;
+    final VoiceFx effects=new VoiceFx();
     volatile boolean duck=true,loop;
     volatile int voice=100,music=80,peak,inputPeak;
     volatile long elapsed;
@@ -12,7 +13,7 @@ final class Commentary {
     void mix(short[] stereo,short[] mono,int frames,int rate){
         int max=0;
         boolean active=mic.sending() && voice>0;
-        if(!active)hold=0;
+        if(active)effects.process(mono,frames,rate);else {hold=0;effects.reset();}
         if(active)for(int i=0;i<frames;i++)max=Math.max(max,Math.abs((int)mono[i]));
         peak=max;
         if(max>1100)hold=rate/3;

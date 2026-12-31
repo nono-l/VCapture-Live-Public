@@ -94,6 +94,7 @@ final class Broadcast {
         inbox.images=gifts;
         mode=type;width=w;height=h;density=dpi;uri=file;usb=camera;
         program=source;address=endpoint;mix=controls;encoding=options;
+        mix.effects.set(VoiceFxDialog.load(app));
         tools=new RemoteTools(r->main.post(r),mix,on->MicControl.remote(this,on),
             ()->this==active && live && !done && !show.stopped);
         mirror=new LivePreview(options.interval);show.net.mirror=mirror;

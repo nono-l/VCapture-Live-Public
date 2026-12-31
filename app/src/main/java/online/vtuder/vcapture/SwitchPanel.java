@@ -173,6 +173,8 @@ final class SwitchPanel {
         }
         CheckBox music=new CheckBox(host);music.setText("待機メロディを流す");music.setChecked(d.melody);body.addView(music);
         TextView tip=new TextView(host);tip.setText("解説マイクは上のマイクボタンで切り替えます。待機中もオンのままなら声が届きます。");body.addView(tip);
+        Button effects=new Button(host);effects.setAllCaps(false);effects.setText(VoiceFxDialog.label(host));body.addView(effects);
+        effects.setOnClickListener(v->new VoiceFxDialog(host,()->effects.setText(VoiceFxDialog.label(host))));
         ScrollView sc=new ScrollView(host);sc.addView(body);
         new AlertDialog.Builder(host).setTitle("待機画面の設定").setView(sc).setNegativeButton("戻る",null)
             .setPositiveButton("反映",(dlg,i)->{d.card=choices.getCheckedRadioButtonId()-1;d.melody=music.isChecked();}).show();
