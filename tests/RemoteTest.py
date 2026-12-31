@@ -71,6 +71,22 @@ with sync_playwright() as pw:
         assert '次の曲' in page.locator('#draft').input_value()
         page.locator('#expand').click()
         print('PASS mic authorization, on/off, stale commands, caption draft, show, hide, 3-line limit, unicode, gift unit')
+        assert page.locator('#cover').is_hidden()
+        cmd('sharing')
+        page.locator('#cover').wait_for()
+        sid=json.loads(post('list',key,**headers)[1])['screen']
+        assert post('screen-hide',key,**{'X-Item':'wrong'})==(200,b'stale')
+        assert post('screen-hide','',**{'X-Item':sid})[0]==403
+        page.locator('#cover').click()
+        page.locator('#cover').filter(has_text='切替中').wait_for()
+        cmd('frame')
+        page.locator('#cover').filter(has_text='非表示中').wait_for()
+        assert page.locator('#cover').is_disabled()
+        assert json.loads(post('list',key,**headers)[1])['covered']
+        assert post('screen-restore',key,**{'X-Item':sid})[0]!=200
+        cmd('end-share')
+        page.locator('#cover').wait_for(state='hidden')
+        print('PASS paired operator hide only, stale session, reset')
         page.locator('#watch').click()
         page.locator('article:not(.gift) .show').first.click()
         page.locator('article.on .hide').wait_for()
@@ -78,10 +94,10 @@ with sync_playwright() as pw:
         page.locator('.hide').click()
         page.locator('article:not(.gift) .show').first.wait_for()
         page.locator('article:not(.gift) [data-op=done]').first.click()
-        page.locator('#counts').filter(has_text='コメント 1').wait_for()
+        page.locator('#counts').filter(has_text='コメ 1').wait_for()
         assert cmd('check',True)=='1 false false true'
         page.locator('#done').click();page.locator('[data-op=restore]').click()
-        page.locator('#counts').filter(has_text='コメント 2').wait_for()
+        page.locator('#counts').filter(has_text='コメ 2').wait_for()
         page.locator('#done').click();page.locator('#pause').click()
         page.locator('#pause').filter(has_text='表示再開').wait_for()
         assert cmd('check',True)=='0 false true true'
@@ -110,6 +126,43 @@ with sync_playwright() as pw:
         page.locator('#summary').filter(has_text="2 / 2").wait_for()
         assert page.locator('article').count()==16
         print('PASS thumbnail, pagination')
+        cmd('visit')
+        page.locator('[data-kind="3"]').click()
+        page.locator('article').filter(has_text='さくら🎀🫧さんが初訪問✨').wait_for()
+        assert page.locator('article').count()==1
+        assert page.locator('article .content').inner_text()=='さくら🎀🫧さんが初訪問✨'
+        assert page.locator('article strong').inner_text()=='イベント'
+        page.locator('article .show').click()
+        page.locator('article.on .hide').wait_for()
+        page.locator('article [data-op=done]').click()
+        page.locator('article').wait_for(state='hidden')
+        page.locator('#done').click()
+        page.locator('[data-op=restore]').click()
+        page.locator('article').wait_for(state='hidden')
+        page.locator('#done').click()
+        page.locator('article').filter(has_text='さくら').wait_for()
+        print('PASS live event filter, show, mark, restore')
+        page.locator('[data-kind="4"]').click()
+        page.locator('article').filter(has_text='再訪問').wait_for()
+        assert page.locator('article strong').all_inner_texts()==['09:02　再訪','09:00　初訪問']
+        assert not page.locator('#done').is_visible() and page.locator('article .show').count()==2
+        page.locator('article .show').first.click()
+        page.locator('article.on .hide').click()
+        page.locator('article.on').wait_for(state='hidden')
+        cmd('stage')
+        page.locator('article').filter(has_text='壇上API・初確認').wait_for()
+        assert 'テスト みなと🍀' in page.locator('article').filter(has_text='壇上API・初確認').inner_text()
+        assert not page.locator('article [data-op=done]').count()
+        stage=page.locator('article').filter(has_text='壇上API・初確認')
+        stage.locator('.show').click()
+        stage.locator('.hide').click()
+        stage.locator('.show').wait_for()
+        page.locator('[data-kind="0"]').click()
+        page.locator('#done').wait_for()
+        for width in (320,360,390,430):
+            page.set_viewport_size({'width':width,'height':780})
+            assert page.evaluate("document.querySelector('#filters').scrollWidth <= document.querySelector('#filters').clientWidth")
+        print('PASS visit and stage history show/hide and mobile tabs')
         assert not errors,errors
         assert cmd('close',True)=='closed'
         page.locator('#link').filter(has_text='再接続中').wait_for()

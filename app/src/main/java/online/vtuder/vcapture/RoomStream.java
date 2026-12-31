@@ -24,13 +24,25 @@ final class RoomStream extends Thread {
     private volatile HttpsURLConnection api;
     private volatile int retries,unknown,malformed,messages;
     private String stage;
+    private final StageUsers.Timing schedule=new StageUsers.Timing();
+    private volatile StageUsers stageUsers;
+    boolean activeStage(StageUsers task){return !cancelled && task!=null && stageUsers==task;}
+    void startStage(){
+        StageUsers task=new StageUsers(this,inbox,id,schedule);
+        stageUsers=task;
+        if(!cancelled)task.start();
+    }
+    void stopStage(){
+        StageUsers task=stageUsers;stageUsers=null;
+        if(task!=null)task.cancelFetch();
+    }
     private volatile long id;
     private volatile RoomGifts catalog=new RoomGifts(new JSONObject());
     RoomStream(RoomInbox owner,String value,ShowroomPolicy.Session login){
         super("SHOWROOM events");inbox=owner;room=value;session=login;
     }
     void cancelStream(){
-        cancelled=true;interrupt();
+        cancelled=true;interrupt();stopStage();
         new Thread(()->{
             RoomSocket s=socket;if(s!=null)s.close();
             HttpsURLConnection c=api;if(c!=null)c.disconnect();
@@ -51,7 +63,7 @@ final class RoomStream extends Thread {
             c.setConnectTimeout(6500);c.setReadTimeout(7500);
             c.setRequestProperty("Accept","application/json");
             c.setRequestProperty("Accept-Language","ja-JP,ja;q=0.9");
-            c.setRequestProperty("User-Agent","VCaptureLive/0.8.15 (Android)");
+            c.setRequestProperty("User-Agent","VCaptureLive/0.8.34 (Android)");
             String auth=ShowroomPolicy.forRequest(session,c.getURL().toString());
             if(!auth.isEmpty())c.setRequestProperty("Cookie",auth);
             int code=c.getResponseCode();if(code!=200)throw new Status(code);
@@ -108,6 +120,8 @@ final class RoomStream extends Thread {
         if(!inbox.observe(this,raw,data))return false;
         retries=0;messages++;recordType(data);
         if("101".equals(data.optString("t"))){status("ルーム配信終了");return false;}
+        StageUsers task=stageUsers;
+        if(task!=null && "100".equals(data.optString("t")))task.refresh();
         RoomInbox.Entry value=catalog.decode(data);
         if(value!=null)inbox.receive(this,value);
         else unknown++;
@@ -121,7 +135,7 @@ final class RoomStream extends Thread {
     private void listen(String key)throws Exception{
         stage="WebSocket";status("WebSocket 接続中");
         try(RoomSocket s=new RoomSocket()){
-            socket=s;check();s.connect(session);check();s.subscribe(key);
+            socket=s;check();s.connect(session);check();s.subscribe(key);inbox.newSubscription(this,key);startStage();
             // Subscribe first so the socket can buffer arrivals while loading the catalog.
             if(fetched==0 || System.nanoTime()-fetched>600000000000L){
                 stage="ギフト一覧";status("ギフト一覧を確認中");
@@ -137,7 +151,7 @@ final class RoomStream extends Thread {
                 if(line.startsWith("ERR"))throw new ProtocolException();
                 if(!message(line,key))return;
             }
-        }finally{socket=null;}
+        }finally{stopStage();socket=null;}
     }
     private long fetched;
     public void run(){
@@ -152,7 +166,7 @@ final class RoomStream extends Thread {
                         id=roomId(status);
                         if(status.has("is_owner"))owner=ownerLabel(status);
                     }else id=Long.parseLong(room);
-                    if(id<=0){status("ルームを確認できません。数字IDを指定してください");return;}
+                    if(id<=0 || id>999999999999L){status("ルームを確認できません。数字IDを指定してください");return;}
                 }
                 stage="配信情報";
                 JSONObject info=get("live/live_info?room_id="+id,262144);

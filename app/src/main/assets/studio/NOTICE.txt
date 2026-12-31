@@ -1,5 +1,5 @@
-VERMILION STUDIO v8.2.0 (GPL-2.0-or-later)
-Android integration in V Capture Live 0.8.15. Canvas identification, preview pacing, playback repeat and Web Audio output adapted for live preview.
+VERMILION STUDIO v8.4.2 (GPL-2.0-or-later)
+Android integration in V Capture Live 0.8.30. Canvas identification, preview pacing, playback repeat and Web Audio output adapted for live preview.
 Can I use LAME in my commercial program?  
 
 Yes, you can, under the restrictions of the LGPL.  The easiest

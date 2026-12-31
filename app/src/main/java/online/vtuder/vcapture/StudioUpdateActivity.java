@@ -25,6 +25,7 @@ public final class StudioUpdateActivity extends Activity {
     private Button button(String title,int color,View.OnClickListener action){
         Button b=new Button(this);b.setAllCaps(false);b.setText(title);b.setTextSize(15);b.setBackgroundColor(color);
         b.setTextColor(0xfff5f5f7);b.setOnClickListener(action);
+        PressHelp.bind(this,b,title.startsWith("同梱版")?"同梱版":title);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,dp(50));lp.topMargin=dp(9);
         page.addView(b,lp);return b;
     }

@@ -11,7 +11,7 @@ data=json.loads((root/'build/hub.json').read_text())
 calls=[]
 def serve(route):
     url=route.request.url
-    if url==origin+'official/?api=samples':
+    if url.startswith(origin+'official/?api=samples&request='):
         calls.append('index')
         return route.fulfill(json=data)
     if url==origin+'official/'+data['samples'][0]['url']:
@@ -34,6 +34,8 @@ with sync_playwright() as pw:
     let hubs={bases:[d],active:d,error:''};
     window.StudioHost={sound(){}};
     window.StudioHubs={
+      beginList(){return crypto.randomUUID()},cancelList(){},
+      progress(){return JSON.stringify({phase:'body',received:2048,total:4096})},
       config(){return JSON.stringify(hubs)},
       update(op,v){
         if(op==='add')hubs.bases.push(v);
@@ -55,7 +57,7 @@ with sync_playwright() as pw:
         page.get_by_text('OK（閉じる）',exact=False).first.click()
         wait('!!vcSize()')
         page.get_by_text('メニュー',exact=False).first.click()
-        assert '8.2.0' in page.locator('body').text_content()
+        assert '8.4.2' in page.locator('body').text_content()
         page.locator('[aria-label=Settings]').click()
         selector=page.get_by_label('公式サンプルハブ',exact=True)
         assert selector.input_value()==home
@@ -88,7 +90,7 @@ with sync_playwright() as pw:
         wait('!!window.finished')
         assert not errors,errors
         assert calls.count('index')==3 and calls.count('zip')>=1,calls
-        print('PASS Studio 8.2.0, default hub, add, reset, source switching, cancel, catalog to ZIP import, capture_002 visible')
+        print('PASS Studio 8.4.2, default hub, add, reset, source switching, cancel, catalog to ZIP import, capture_002 visible')
     finally:
         if errors:print(errors[:3])
         page.screenshot(path=str(root/'build/hub-last.png'))

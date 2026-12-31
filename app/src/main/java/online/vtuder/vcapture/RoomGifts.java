@@ -41,11 +41,15 @@ final class RoomGifts {
         }
     }
     RoomInbox.Entry decode(JSONObject o){
-        String kind=o.optString("t","");
+        String kind=o.optString("t",""),uid=RoomInbox.viewerId(o);
+        if("18".equals(kind)){
+            String message=RoomEvents.message(o);
+            return message.isEmpty()?null:RoomInbox.Entry.event(message,uid);
+        }
         String who=RoomInbox.clean(o.opt("ac"),64);if(who.isEmpty())who="リスナー";
         if(kind.equals("1")){
             String text=RoomInbox.clean(o.opt("cm"),400);
-            if(!text.isEmpty())return new RoomInbox.Entry(who,text,0);
+            if(!text.isEmpty())return new RoomInbox.Entry(who,text,0,0,"",-1,false,"",uid);
         }else if(kind.equals("2")){
             JSONObject nested=o.optJSONObject("gift");
             if(nested==null)nested=o.optJSONObject("g");
@@ -101,9 +105,8 @@ final class RoomGifts {
                 if(price>0){estimate=key.equals("point");origin=labels[i]+"("+key+")";}
             }
             source="直近のギフト　ID "+idKey+"　名前 "+title.origin+"　画像 "+pic.origin+"　単価 "+(free?"無料":origin);
-            String uid=o.optString("u","");
-            String group=uid.matches("[1-9][0-9]{0,18}") && id.matches("[0-9]{1,15}")?uid+"/"+id:"";
-            return new RoomInbox.Entry(who,name,count,count,group,free?0:price,estimate,image);
+            String group=!uid.isEmpty() && id.matches("[0-9]{1,15}")?uid+"/"+id:"";
+            return new RoomInbox.Entry(who,name,count,count,group,free?0:price,estimate,image,uid);
         }
         return null;
     }

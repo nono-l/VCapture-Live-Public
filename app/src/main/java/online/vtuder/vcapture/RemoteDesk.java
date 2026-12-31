@@ -85,7 +85,7 @@ final class RemoteDesk implements LanServer.Control {
             if(!peer.equals(operator) || !token.equals(fields.get("x-remote")))return denied();
             last=LanStats.now();
             if(path.equals("list"))return list(fields);
-            if(path.equals("mic-on") || path.equals("mic-off") || path.equals("caption-set") || path.equals("caption-hide"))
+            if(path.equals("screen-hide") || path.equals("mic-on") || path.equals("mic-off") || path.equals("caption-set") || path.equals("caption-hide"))
                 return text(tools.edit(path,fields,()->!closed && peer.equals(operator) && inbox.openForRemote(),()->allowMic));
             synchronized(this){
                 if(closed)return denied();
@@ -99,7 +99,14 @@ final class RemoteDesk implements LanServer.Control {
                         if(!inbox.overlay() || inbox.paused==pause)return stale();
                         inbox.pause(pause);return text("ok");
                     }
-                    Entry item=inbox.find(number(fields.get("x-item")));
+                    long id=number(fields.get("x-item"));
+                    if(path.equals("visit-show") || path.equals("visit-hide")){
+                        Entry visit=inbox.findVisit(id);
+                        if(visit==null)return stale();
+                        boolean ok=path.equals("visit-show")?inbox.showVisit(visit):inbox.hide(visit);
+                        return ok?text("ok"):stale();
+                    }
+                    Entry item=inbox.find(id);
                     if(item==null)return stale();
                     switch(path){
                     case "show":return inbox.show(item)?text("ok"):stale();
@@ -117,7 +124,7 @@ final class RemoteDesk implements LanServer.Control {
     private Result list(Map<String,String> h)throws JSONException{
         int kind=(int)number(h.get("x-kind")),page=(int)number(h.get("x-page"));
         boolean done="1".equals(h.get("x-done"));
-        if(kind<0 || kind>2 || page<0 || page>100)return stale();
+        if(kind<0 || kind>4 || page<0 || page>100)return stale();
         JSONObject result=new JSONObject();
         String toolRev=tools.snapshot(result,allowMic);
         List<Entry> rows;
@@ -131,6 +138,7 @@ final class RemoteDesk implements LanServer.Control {
             page=Math.min(page,pages-1);
             int end=all.size()-page*PAGE;
             rows=new ArrayList<>(all.subList(Math.max(0,end-PAGE),end));
+            if(kind==4)result.put("stage",inbox.stageStatus());
             result.put("rev",rev).put("pages",pages).put("page",page).put("count",all.size())
                 .put("test",test).put("state",inbox.state).put("trial",inbox.testing()).put("counts",inbox.counts())
                 .put("paused",inbox.paused).put("overlay",inbox.overlay()).put("gifts",inbox.settings.gifts)
@@ -142,6 +150,7 @@ final class RemoteDesk implements LanServer.Control {
             JSONObject row=new JSONObject().put("id",Long.toString(e.serial)).put("at",e.time)
                 .put("name",e.name).put("text",e.text).put("gift",e.gift)
                 .put("shown",live.comment==e || live.gift==e);
+            if(kind==4)row.put("clock",RoomInbox.visitClock(e));
             if(e.gift){
                 row.put("amount",e.remoteAmount());
                 row.put("image",!e.image.isEmpty() && inbox.images!=null && inbox.images.lookup(e.image)!=null);

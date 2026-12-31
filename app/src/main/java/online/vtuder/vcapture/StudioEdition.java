@@ -76,8 +76,8 @@ final class StudioEdition {
                 return new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8));
             }
         }
-        if(dir!=null && path.startsWith("/engine/") && path.substring(8).matches(StudioArchive.MODULE))
-            return new FileInputStream(new File(dir,path.substring(8)));
+        if(path.startsWith("/engine/") && path.substring(8).matches(StudioArchive.MODULE))
+            return dir==null?app.getAssets().open("studio"+path):new FileInputStream(new File(dir,path.substring(8)));
         if(path.matches("/(index[.]html|editor[.]css|capture[.]js|vcTap[.]js|runtime/[a-zA-Z0-9_-]+[.]js)") ||
                 (dir==null && path.matches("/(app|exportRenderWorker)[.]js")))return app.getAssets().open("studio"+path);
         throw new FileNotFoundException();

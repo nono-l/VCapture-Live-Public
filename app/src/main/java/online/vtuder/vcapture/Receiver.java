@@ -21,6 +21,7 @@ final class Receiver implements Video.Events {
     private final Context host;
     private final MirrorSession session;
     private final Video video;
+    private final CastReceiver cast;
     private final NsdManager nsd;
     private final List<NsdManager.RegistrationListener> records=new ArrayList<>();
     private WifiManager.MulticastLock multicast;
@@ -30,12 +31,13 @@ final class Receiver implements Video.Events {
     private int connections;
     private volatile boolean closed;
     private volatile boolean online;
-    private final String name="VCapture";
+    private final String name;
     private final int width,height;
     Receiver(Context a,Surface s,MirrorSession state) {
-        session=state;host=a;width=state.width;height=state.height;
+        session=state;host=a;name=CastSettings.name(a);width=state.width;height=state.height;
         nsd=(NsdManager)a.getSystemService(Context.NSD_SERVICE);
         video=new Video(s,width,height,this);
+        cast=state.androidInput?new CastReceiver(a,state,video):null;
     }
     private void error(String text){if(!closed)session.stop(text);}
     private byte[] identity(){
@@ -48,6 +50,7 @@ final class Receiver implements Video.Events {
         return b;
     }
     void start(){
+        if(cast!=null){cast.start();return;}
         control.execute(()->{
             if(closed)return;
             try{
@@ -103,6 +106,7 @@ final class Receiver implements Video.Events {
     void close(){
         if(closed)return;
         closed=true;video.close();
+        if(cast!=null){cast.close();return;}
         control.execute(()->{
             for(NsdManager.RegistrationListener l:records)try{nsd.unregisterService(l);}catch(Exception ignored){}
             records.clear();
@@ -120,7 +124,7 @@ final class Receiver implements Video.Events {
         if(!closed)video.size((int)w,(int)height);
     }
     public void picture(int w,int height){if(!closed)session.picture(w,height);}
-    public void videoError(){error("iPhone の映像をデコードできません。再接続してください");}
+    public void videoError(){error(session.platform()+" の映像をデコードできません。再接続してください");}
     public void onDisplayPin(String pin){if(!closed)session.code(pin);}
     private volatile float volume;
     public void videoTime(long pts){if(!closed)session.audio.video(pts,System.nanoTime());}

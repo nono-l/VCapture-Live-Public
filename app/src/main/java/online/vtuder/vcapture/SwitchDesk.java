@@ -30,6 +30,8 @@ final class SwitchDesk {
     private AudioDesk capture;
     private VirtualDisplay display;
     private StudioFeed studio;
+    private GameFeed game;
+    private UsbFeed usb;
     private Receiver receiver;
     private MirrorSession mirror;
     MirrorSession privatePreview(){
@@ -49,7 +51,7 @@ final class SwitchDesk {
         Trace.note("切替要求  "+name(kind));
     }
     static String name(int kind){
-        return kind==VIDEO?"動画":kind==SCREEN?"画面共有":kind==STUDIO?"STUDIO":kind==IPHONE?"iPhone":"待機";
+        return kind==GAME?"ゲーム":kind==VIDEO?"動画":kind==SCREEN?"画面共有":kind==STUDIO?"STUDIO":kind==IPHONE?"iPhone":kind==ANDROID?"Android受信":kind==USB?"USB":"待機";
     }
     String status(){
         int next=route.current().kind;
@@ -63,6 +65,8 @@ final class SwitchDesk {
         }
     }
     private void releaseInputs(){
+        if(game!=null){game.close();game=null;}
+        if(usb!=null){usb.close();usb=null;}
         if(mirror!=null){mirror.stop("受信終了");mirror=null;}
         if(receiver!=null){receiver.close();receiver=null;}
         if(movie!=null){movie.close();movie=null;}
@@ -74,14 +78,19 @@ final class SwitchDesk {
         releaseInputs();loaded=p;failedAudio=false;
         since=SystemClock.elapsedRealtime();
         gl.hold(card);
-        if(p.kind==VIDEO){
+        if(p.kind==USB){
+            usb=(UsbFeed)p.input;
+            usb.open(job);
+        }else if(p.kind==VIDEO){
             gl.resetInput(job.width,job.height);
             movie=new VideoSource(job.app,(Uri)p.input,gl.input,job.program);
-        }else if(p.kind==IPHONE){
+        }else if(p.kind==IPHONE || p.kind==ANDROID){
             mirror=(MirrorSession)p.input;
             gl.resetInput(mirror.width,mirror.height);
             receiver=new Receiver(job.app,gl.input,mirror);
             receiver.start();
+        }else if(p.kind==GAME){
+            game=(GameFeed)p.input;game.start();
         }else if(p.kind==STUDIO){
             studio=(StudioFeed)p.input;studio.start();
         }else if(p.kind==SCREEN){
@@ -96,7 +105,8 @@ final class SwitchDesk {
         }
     }
     private void silent(){
-        failedAudio=true;note="入力音なし";Trace.note("切替先の音声を取得できず無音で続行");
+        if(capture!=null){try{capture.close();}catch(Exception ignored){}capture=null;}
+        failedAudio=true;note=usb==null?"入力音なし":"USB音声なし・映像のみ";Trace.note("切替先の音声を取得できず無音で続行");
     }
     void render(StudioGL gl){
         prepare();
@@ -104,12 +114,32 @@ final class SwitchDesk {
         try{
             if(loaded!=p)load(gl,p);
             if(p.kind==HOLD){gl.hold(card);return;}
-            if(p.kind==IPHONE){
+            if(p.kind==IPHONE || p.kind==ANDROID){
                 renderPhone(gl,p);
                 return;
             }
             boolean arrived=false;
-            if(p.kind==STUDIO){
+            if(p.kind==USB){
+                if(usb.failure.isEmpty())arrived=usb.frame(gl);
+                long gap=SystemClock.elapsedRealtime()-since;
+                if(!usb.failure.isEmpty() || (!arrived && gap>(route.active(p)?4000:60000))){
+                    drop((usb.failure.isEmpty()?"USB映像が途切れました":usb.failure)+"・待機へ");
+                    releaseInputs();gl.hold(card);return;
+                }
+                if(arrived && !route.active(p) && route.current()==p){
+                    note=usb.width+"×"+usb.height+(usb.sound==null?" ・ 映像のみ":" ・ USB音声");
+                    if(usb.sound!=null)try{
+                        if(!usb.allowSound)throw new IllegalStateException();
+                        capture=new AudioDesk(new Commentary(false));
+                        capture.openUsb(usb.sound);
+                    }catch(Exception failure){silent();}
+                }
+            }else if(p.kind==GAME){
+                Bitmap b=game.next();
+                if(b!=null){
+                    try{gl.put(b,false);arrived=true;}finally{game.release(b);}
+                }
+            }else if(p.kind==STUDIO){
                 Bitmap b=studio.next();
                 if(b!=null){gl.put(b);arrived=true;}
             }else if(p.kind==VIDEO){
@@ -126,16 +156,16 @@ final class SwitchDesk {
             }
             if(!route.active(p)){
                 gl.hold(card);
-                if(SystemClock.elapsedRealtime()-since>12000)throw new IllegalStateException();
+                if(p.kind!=USB && SystemClock.elapsedRealtime()-since>12000)throw new IllegalStateException();
             }
             if(p.kind==VIDEO && SystemClock.elapsedRealtime()-since>15000)throw new IllegalStateException();
-        }catch(Exception e){
+        }catch(Exception|LinkageError e){
             drop(name(p.kind)+"を開けず待機に戻りました");releaseInputs();gl.hold(card);
         }
     }
     private void renderPhone(StudioGL gl,Pick<Object> p){
         MirrorSession m=mirror;
-        if(!m.approved && SystemClock.elapsedRealtime()-since>180000)m.stop("iPhone の接続待ちが終了しました");
+        if(!m.approved && SystemClock.elapsedRealtime()-since>180000)m.stop(m.platform()+" の接続待ちが終了しました");
         if(m.error!=null){
             drop(m.error);releaseInputs();gl.hold(card);return;
         }
@@ -144,21 +174,29 @@ final class SwitchDesk {
         if(changed)m.latched=true;
         // A still screen may not have a second frame after the user confirms.
         if(size!=null && m.latched && m.approved && m.error==null && route.current()==p){
-            if(!route.active(p) && route.take(p))Trace.note("切替完了  iPhone");
+            if(!route.active(p) && route.take(p))Trace.note("切替完了  "+m.platform());
             if(route.active(p)){gl.showExternal(size.w,size.h,changed);m.audio.start();return;}
         }
         gl.hold(card);
     }
-    void read(short[] out,int n){
+    int read(short[] out,int n){return read(out,n,false);}
+    int read(short[] out,int n,boolean customMusic){
         Arrays.fill(out,0,n,(short)0);
         boolean hold=!route.active(loaded);
         if(!hold && !failedAudio){
             if(mirror!=null && mirror.approved && mirror.error==null)mirror.audio.read(out,n,System.nanoTime());
             else if(movie!=null)movie.read(out,n);
+            else if(game!=null && job.program)game.read(out,n);
             else if(studio!=null && job.program)studio.read(out,n);
-            else if(capture!=null)try{capture.screenPcm(out,n);}catch(Exception e){silent();Arrays.fill(out,(short)0);}
+            else if(capture!=null)try{
+                if(usb!=null)capture.usbPcm(out,n);else capture.screenPcm(out,n);
+            }catch(Exception e){silent();Arrays.fill(out,(short)0);}
         }
-        if(music!=null)music.blend(out,n,hold,melody);
+        if(music!=null){
+            if(customMusic)music.reset();
+            else music.blend(out,n,hold,melody);
+        }
+        return hold?HOLD:loaded.kind;
     }
     void close(){releaseInputs();}
 }

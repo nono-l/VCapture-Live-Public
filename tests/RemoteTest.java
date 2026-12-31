@@ -29,9 +29,17 @@ public final class RemoteTest {
                 try{
                     BufferedReader reader=new BufferedReader(new InputStreamReader(System.in));
                     for(String line;(line=reader.readLine())!=null;){
+                        if("sharing".equals(line))tools.sharing=new ScreenPause(true,0);
+                        if("frame".equals(line))tools.sharing.submitted();
+                        if("end-share".equals(line))tools.sharing=null;
                         if("allow".equals(line))desk.allowMic=true;
                         if("title".equals(line))System.out.println(tools.title==null?"hidden":tools.title.text.replace("\n","/")+" "+tools.title.top+" "+tools.title.large);
                         if("check".equals(line))System.out.println(box.list(true,0).size()+" "+(box.screen.comment!=null)+" "+box.paused+" "+(mirror.current()!=null));
+                        if("stage".equals(line))box.sample();
+                        if("visit".equals(line)){org.json.JSONObject msg=new org.json.JSONObject().put("t",18).put("tt",1).put("m","さくら🎀🫧さんが初訪問✨").put("me","First visit by Sakura").put("ac","wrong name").put("created_at",1704067200L);
+                            box.visit(msg);box.accept(new RoomGifts(new org.json.JSONObject()).decode(msg),5);
+                            box.visit(msg.put("m","さくら🎀🫧さんが再訪問✨").put("created_at",1704067320L));
+                        }
                         if("add".equals(line))box.accept(new RoomInbox.Entry("追加","<script>test</script>",0),3);
                         if("merge".equals(line))box.accept(new RoomInbox.Entry("そら","花束",2,2,"private-uid",10,true,GiftImages.SAMPLE),4);
                         if("burst".equals(line))for(int n=0;n<52;n++)box.accept(new RoomInbox.Entry("テスト","追加 "+n,0),n);

@@ -52,7 +52,7 @@ public class MainActivity extends Activity implements Input.Listener {
         Button b=new Button(this);b.setAllCaps(false);b.setText(s);b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);b.setTextColor(INK);b.setBackground(bg(color,13));
         b.setMinHeight(0);b.setMinimumHeight(0);b.setMinWidth(0);b.setMinimumWidth(0);
-        b.setPadding(dp(6),dp(6),dp(6),dp(6));b.setOnClickListener(action);return b;
+        b.setPadding(dp(6),dp(6),dp(6),dp(6));b.setOnClickListener(action);PressHelp.bind(this,b,s);return b;
     }
     private void add(LinearLayout parent,View v,int margin,int height){
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,height<0?-2:dp(height));
@@ -75,12 +75,34 @@ public class MainActivity extends Activity implements Input.Listener {
         TextView logo=label("V",23,BG,true);logo.setBackground(bg(RED,10));logo.setGravity(Gravity.CENTER);
         bar.addView(logo,dp(38),dp(38));col(bar,label("V Capture",23,INK,true),1,10);
         badge=label("OFFLINE",11,MUTED,true);badge.setLetterSpacing(.10f);bar.addView(badge);add(page,bar,0,-1);
-        Button live=button("ライブ配信・Wi-Fi テスト　/　動画・画面・USB  ›",0xff21453f,v->{
+        add(page,label("ボタンを長押しすると説明を読めます",12,MUTED,false),6,-2);
+        Button live=button("ライブ配信　動画・画面・USB・キャスト  ›",0xff21453f,v->{
             if(busy())return;
             if(input!=null)disconnect("配信画面で USB を選択してください");
             startActivity(new Intent(this,LiveActivity.class));
         });live.setTextColor(MINT);add(page,live,16,47);
-        Button multi=button("切替配信　 /　 動画・画面・iPhone・STUDIO   ›",0xff223652,v->{
+        Button mirror=button("iPhone キャスト受信　／　配信なし  ›",0xff223652,v->{
+            if(busy())return;
+            if(Broadcast.active!=null){toast("配信終了後に受信できます");return;}
+            if(input!=null)disconnect("USB を切断しました");
+            startActivity(new Intent(this,MirrorActivity.class));
+        });mirror.setTextColor(0xffa3e7ff);add(page,mirror,8,48);
+        LinearLayout cast=box(true);
+        Button receive=button("Android 受信",0xff223652,v->{
+            if(busy())return;
+            if(Broadcast.active!=null){toast("配信終了後に受信できます");return;}
+            if(input!=null)disconnect("USB を切断しました");
+            startActivity(new Intent(this,MirrorActivity.class).putExtra("android-cast",true));
+        });
+        Button send=button("Android 送信",0xff21453f,v->{
+            if(busy())return;
+            if(Broadcast.active!=null && Broadcast.active.castOut==null){toast("配信終了後に送信できます");return;}
+            if(input!=null)disconnect("USB を切断しました");
+            startActivity(new Intent(this,CastSendActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        });
+        receive.setTextColor(0xffa3e7ff);send.setTextColor(MINT);
+        col(cast,receive,1,0);col(cast,send,1,8);add(page,cast,8,48);
+        Button multi=button("切替配信　動画・画面・キャスト・USB・STUDIO ›",0xff223652,v->{
             if(busy())return;
             if(input!=null)disconnect("USB を切断しました");
             startActivity(new Intent(this,StudioActivity.class).putExtra("switch",true));
@@ -100,6 +122,10 @@ public class MainActivity extends Activity implements Input.Listener {
             if(Broadcast.active!=null){toast("配信終了後に更新してください");return;}
             startActivity(new Intent(this,StudioUpdateActivity.class));
         });versions.setTextColor(0xffb3daff);add(page,versions,8,46);
+        Button effector=button("エフェクター　/　USBでベースやマイクを鳴らす   ›",PANEL,v->{
+            if(input!=null || recorder!=null){toast("USB映像の接続を終了してからお使いください");return;}
+            new FxDialog(this);
+        });effector.setTextColor(MINT);add(page,effector,8,46);
         Button guide=button("スマホ回線で画質を保つコツ   ›",PANEL,v->StreamGuide.open(this));
         guide.setTextColor(MINT);add(page,guide,8,46);
         FrameLayout stage=new FrameLayout(this){
@@ -168,13 +194,14 @@ public class MainActivity extends Activity implements Input.Listener {
         });
         add(page,demo,16,48);
         TextView help=label("使い方と保存について   ›",14,MINT,true);help.setOnClickListener(v->help());add(page,help,16,44);
-        add(page,label("VERMILION STUDIO   /   PROJECT ZIP      •      v0.8.15",10,MUTED,false),6,-1);
+        add(page,label("VERMILION STUDIO   /   PROJECT ZIP      •      v0.8.34",10,MUTED,false),6,-1);
     }
     private void help(){
         new AlertDialog.Builder(this).setTitle("V Capture").setMessage("1　HDMIをUVC対応ボードに入力し、AndroidのUSB端子につなぎます。映像の権限とUSB接続を許可します。\n\n2　USB音声を録るにはマイク権限が必要です。USB入力を確認できないときは「音声　なし」で録画できます。\n\n3　録画中は画面を開いたままにします。別アプリに移ると録画を終了します。\n\n4　録画一覧で「加工・保存」を選び、ZIPを保存します。VERMILION STUDIOでプロジェクトとして読み込みます。\n\n録画はアプリ内に残ります。削除は各素材の「…」から。アンインストール前にZIPを保存してください。\n\nUVCAndroid 1.0.13 / UVCCamera / libcommon\nライセンスはAPK内の assets に収録。").setPositiveButton("閉じる",null).show();
     }
     protected void onCreate(Bundle state){
         super.onCreate(state);UVCUtils.init(getApplication());
+        if(Broadcast.active==null)QuietMode.clear(this);
         root=new File(getFilesDir(),"takes");root.mkdirs();build();
         if(state!=null && state.containsKey("pending")){
             try{pending=Project.read(new File(root,state.getString("pending")));from=state.getLong("from");

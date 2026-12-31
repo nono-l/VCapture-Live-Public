@@ -32,6 +32,7 @@ final class Standby {
             loop[j]+=(short)(v*(1-pan));loop[j+1]+=(short)(v*(1+pan));
         }
     }
+    void reset(){pos=0;level=0;}
     void blend(short[] dst,int n,boolean standby,boolean music){
         if(!standby && level==0)return;
         for(int i=0;i<n;i+=2){

@@ -14,17 +14,18 @@ final class PortalLayout {
     private final WebView page;
     private final PortalDesk desk;
     private final TextView hint;
-    private final Button pick,undo,front,poll,wide;
+    private final Button pick,undo,front,poll,liveFront,wide;
     private final Runnable paint;
     private String script;
-    private boolean armed,disposed,manualPoll;
+    private boolean armed,disposed;
+    private int manualMode;
     private AlertDialog confirm;
     private int version,count;
-    PortalLayout(Activity a,PortalDesk frame,WebView web,TextView info,Button select,Button restore,Button obs,Button survey,Button pc,Runnable redraw){
-        host=a;desk=frame;page=web;hint=info;pick=select;undo=restore;front=obs;poll=survey;wide=pc;paint=redraw;
-        pick.setOnClickListener(v->arm(false));
+    PortalLayout(Activity a,PortalDesk frame,WebView web,TextView info,Button select,Button restore,Button obs,Button survey,Button live,Button pc,Runnable redraw){
+        host=a;desk=frame;page=web;hint=info;pick=select;undo=restore;front=obs;poll=survey;liveFront=live;wide=pc;paint=redraw;
+        pick.setOnClickListener(v->arm(0));
         poll.setOnClickListener(v->{cancel();run("poll",0,0);});
-        poll.setOnLongClickListener(v->{arm(true);return true;});
+        poll.setOnLongClickListener(v->{arm(2);return true;});
         undo.setOnClickListener(v->{cancel();run("undo",0,0);});
         undo.setOnLongClickListener(v->{
             cancel();
@@ -32,6 +33,8 @@ final class PortalLayout {
               .setNegativeButton("キャンセル",null).setPositiveButton("すべて戻す",(d,i)->run("reset",0,0)).show();
             return true;
         });
+        liveFront.setOnClickListener(v->{cancel();run("live",0,0);});
+        liveFront.setOnLongClickListener(v->{arm(3);return true;});
         front.setOnClickListener(v->{cancel();run("front",0,0);});
         wide.setOnClickListener(v->{
             cancel();desk.toggle();wide.setText(desk.wide()?"通常幅":"PC全体");
@@ -43,18 +46,21 @@ final class PortalLayout {
         }catch(IOException ignored){}
         reset();
     }
-    private void arm(boolean survey){
+    private void arm(int mode){
         if(armed){cancel();return;}
         cancel();
         if(!ShowroomPolicy.page(page.getUrl())){toast("公式ページの読み込みをお待ちください");return;}
-        manualPoll=survey;armed=true;pick.setText("選択中止");pick.setBackgroundColor(0xff88521c);
-        hint.setText(survey?"投票欄の見える部分を長押し → 枠を確認 → 「前面へ」":"邪魔な部分を長押し → オレンジ枠を確認 → 「隠す」");
-        desk.pick((x,y)->{if(armed){disarm();run("pick",x,y);}});
+        manualMode=mode;armed=true;pick.setText("選択中止");pick.setBackgroundColor(0xff88521c);
+        hint.setText(mode==3?"配信ボタンの見える部分を長押し → 枠を確認 → 「前面へ」":mode==2?"投票欄の見える部分を長押し → 枠を確認 → 「前面へ」":"邪魔な部分を長押し → オレンジ枠を確認 → 「隠す」");
+        desk.pick((x,y)->{if(armed){disarm();run(manualMode==3?"pickLive":"pick",x,y);}});
     }
     private void buttons(int current){
         front.setText(current==1?"位置戻す":"OBS前面");
         poll.setText(current==2?"アンケート\n戻す":"アンケート\n前面");
-        poll.setContentDescription(current==2?"アンケートを元の位置に戻す":"アンケートを最前面に表示。長押しで手動選択");
+        poll.setContentDescription(current==2?"アンケートを元の位置に戻す":"投票テロップを選択して最前面に表示。長押しで手動選択");
+        liveFront.setText(current==3?"配信ボタン\n戻す":"配信ボタン\n前面");
+        liveFront.setContentDescription(current==3?"配信ボタンを元の位置に戻す":"公式の配信ボタンを前面に表示。開始や終了は行いません。長押しで手動選択");
+        liveFront.setBackgroundColor(current==3?0xff136450:0xff23313e);
         front.setBackgroundColor(current==1?0xff136450:0xff23313e);
         poll.setBackgroundColor(current==2?0xff136450:0xff23313e);
     }
@@ -85,20 +91,20 @@ final class PortalLayout {
                 Object value=new JSONTokener(raw).nextValue();
                 if(value instanceof String){
                     String result=(String)value;
-                    if(result.matches("select:[0-9]{1,4}:[0-9]{1,4}:(top|bottom):(DIV|SPAN|SECTION|ASIDE|ARTICLE|P|LI|UL|OL|FIGURE|IMG)")){
+                    if(result.matches("select:[0-9]{1,4}:[0-9]{1,4}:(top|bottom):(DIV|SPAN|SECTION|ASIDE|ARTICLE|P|LI|UL|OL|FIGURE|IMG|BUTTON|A|INPUT)")){
                         String[] p=result.split(":");question(Integer.parseInt(p[1]),Integer.parseInt(p[2]),p[3].equals("top"),p[4]);return;
                     }
-                    if(result.matches("ok:[0-8]:[012]")){
+                    if(result.matches("ok:[0-8]:[0123]")){
                         count=result.charAt(3)-'0';
                         undo.setText("戻す "+count+"/8");buttons(result.charAt(5)-'0');
-                        if(!result.endsWith(":0") && ("poll".equals(op) || "front".equals(op) || "raisePoll".equals(op)))desk.showFront();
+                        if(!result.endsWith(":0") && ("poll".equals(op) || "front".equals(op) || "raisePoll".equals(op) || "live".equals(op) || "raiseLive".equals(op)))desk.showFront();
                         if("hide".equals(op))toast("隠しました　"+count+"/8　「戻す」長押しで全復元");
                         return;
                     }
                     closeBox();
                     if("empty".equals(result)){count=0;undo.setText("戻す 0/8");toast("隠している部分はありません");return;}
                     if("limit".equals(result)){toast("上限は8枚です。「戻す」で1枚戻せます");return;}
-                    if("notfound".equals(result)){toast("poll".equals(op)?"投票欄を開いて再度押すか、アンケート前面を長押しして手動選択してください":"OBS欄を見つけられません。「長押し整理」で手前の窓を隠せます");return;}
+                    if("notfound".equals(result)){toast("live".equals(op)?"配信ボタンが見つかりません。公式の配信画面で「配信ボタン前面」を長押しして手動選択できます":"poll".equals(op)?"投票欄を開いて再度押すか、アンケート前面を長押しして手動選択してください":"OBS欄を見つけられません。「長押し整理」で手前の窓を隠せます");return;}
                     if("moved".equals(result)){toast("枠の位置が変わりました。もう一度選んでください");return;}
                 }
             }catch(Exception ignored){}
@@ -112,9 +118,9 @@ final class PortalLayout {
         TextView counter=new TextView(host);counter.setText("  "+index+" / "+total+"  ");counter.setTextColor(Color.WHITE);row.addView(counter);
         button("外側へ",row,"outer",index<total);
         smaller.setContentDescription("小さい範囲に戻す");
-        confirm=new AlertDialog.Builder(host).setTitle((manualPoll?"この範囲を前面に出しますか？":"オレンジ枠を隠しますか？")+"（"+tag+"）")
+        confirm=new AlertDialog.Builder(host).setTitle((manualMode!=0?"この範囲を前面に出しますか？":"オレンジ枠を隠しますか？")+"（"+tag+"）")
             .setView(row).setNegativeButton("キャンセル",(d,i)->cancel())
-            .setPositiveButton(manualPoll?"前面へ":"隠す",(d,i)->{closeBox();run(manualPoll?"raisePoll":"hide",0,0);}).create();
+            .setPositiveButton(manualMode!=0?"前面へ":"隠す",(d,i)->{closeBox();run(manualMode==3?"raiseLive":manualMode==2?"raisePoll":"hide",0,0);}).create();
         confirm.setOnCancelListener(d->cancel());
         Window w=confirm.getWindow();w.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         w.setGravity(atTop?Gravity.TOP:Gravity.BOTTOM);w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);

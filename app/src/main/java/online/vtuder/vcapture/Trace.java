@@ -39,7 +39,7 @@ final class Trace {
     static synchronized void begin(String mode){
         start=System.nanoTime();
         phase="入力確認";
-        note("━━ V Capture Live 0.8.15  "+mode+" ━━");
+        note("━━ V Capture Live 0.8.34  "+mode+" ━━");
     }
     static synchronized void step(String value){phase=value;note("▷ "+value);}
     static synchronized void note(String value){
