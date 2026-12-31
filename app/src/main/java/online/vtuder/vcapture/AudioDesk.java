@@ -69,7 +69,7 @@ final class AudioDesk implements Show.Audio,Closeable {
     private LiveMic.Source openMic()throws Exception{
         // The USB capture mode owns the USB audio device, so it keeps the ordinary microphone.
         if(!usbInput && FxRig.wanted(app)){
-            FxRig rig=FxRig.get(app);mix.instrument=()->rig.usbInput;
+            FxRig rig=FxRig.get(app);mix.instrument=rig::instrument;
             Trace.note("解説マイクにエフェクターの音を使用");return rig.source(rate);
         }
         mix.instrument=()->false;

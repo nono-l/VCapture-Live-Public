@@ -39,7 +39,7 @@ final class FxEngine {
         inputPeak=Math.max(peak,inputPeak*.96f);
         if(p!=current)change(p);
         if(p.on){
-            for(int i=0;i<p.nodes.length;i++)if(p.chain.slots.get(i).on)p.nodes[i].run(x,n);
+            for(int i=0;i<p.nodes.length;i++)if(p.chain.slots.get(i).on){Node step=p.nodes[i];step.range.run(step,x,n);}
             safety.run(x,n);
         }
         float out=0;
@@ -54,10 +54,11 @@ final class FxEngine {
         for(int i=0;i<p.nodes.length;i++){
             FxChain.Slot s=p.chain.slots.get(i);Node n=p.nodes[i];
             boolean live=p.on && s.on;
-            if(!live && n.used)n.reset();
+            if(!live && n.used){n.reset();n.range.reset();}
             n.used=live;
             if(!moved)moved=current.nodes[i]!=n || current.chain.slots.get(i).on!=s.on;
             n.room=p.room;n.set(s);
+            if(n.range.set(s,n.late()?n.delay(s):0) && live)moved=true;
         }
         if(!p.on)safety.reset();
         // Changing the order cannot be continuous. A 5 ms rise avoids a click.
@@ -68,7 +69,9 @@ final class FxEngine {
     private float pole(float ms){return (float)(1-Math.exp(-1000./(rate*Math.max(.2f,ms))));}
 
     private abstract class Node {
-        Impulse impulse;float[] room;boolean used;
+        Impulse impulse;float[] room;boolean used;final Range range=new Range();
+        /** The whole output, dry part included, comes later by delay(). */
+        boolean late(){return false;}
         abstract void set(FxChain.Slot s);
         abstract void run(float[] x,int n);
         void reset(){}
@@ -122,6 +125,7 @@ final class FxEngine {
                 void run(float[] x,int n){l.run(x,n);}
                 void reset(){l.reset();}
                 int delay(FxChain.Slot s){return Math.round(s.get(1)*rate/1000);}
+                boolean late(){return true;}
             };
             case "lowpass":case "highpass":case "notch":case "bandpass":case "peak":return new Node(){
                 final Biquad[] f={new Biquad(),new Biquad(),new Biquad(),new Biquad()};int stages=1;
@@ -152,45 +156,66 @@ final class FxEngine {
     static final int BLOCK=4096;
     private static void blend(float[] x,float[] wet,int n,float mix){for(int i=0;i<n;i++)x[i]+=(wet[i]-x[i])*mix;}
 
-    /** Steps which can work on one band. The rest of the sound is kept, as band-pass and notch add up to the input. */
-    private abstract class Banded extends Node {
-        private final Biquad pass=new Biquad(),notch=new Biquad();
+    /** Works on a copy of the sound. A step that adds returns only what is added. */
+    private abstract class Layer extends Node {
         private final float[] send=new float[BLOCK];
-        private boolean band;final boolean adds;
-        Banded(boolean adds){this.adds=adds;}
-        abstract void tune(FxChain.Slot s);
-        /** Replaces the send with the processed sound. A step that adds returns only what is added. */
+        final boolean adds;
+        Layer(boolean adds){this.adds=adds;}
         abstract void work(float[] x,int n);
-        void set(FxChain.Slot s){
-            int at=s.type().params.length-3;boolean next=s.get(at)>=.5f;
-            if(next!=band){pass.reset();notch.reset();}
-            band=next;pass.band(false,s.get(at+1),s.get(at+2),rate);notch.band(true,s.get(at+1),s.get(at+2),rate);tune(s);
-        }
         void run(float[] x,int n){
-            System.arraycopy(x,0,send,0,n);
-            if(band){pass.run(send,n);if(!adds)notch.run(x,n);}
-            work(send,n);
-            if(adds || band)for(int i=0;i<n;i++)x[i]+=send[i];
+            System.arraycopy(x,0,send,0,n);work(send,n);
+            if(adds)for(int i=0;i<n;i++)x[i]+=send[i];
             else System.arraycopy(send,0,x,0,n);
         }
-        void reset(){pass.reset();notch.reset();}
     }
-    private final class Offset extends Banded {
+    /**
+     * Gives a step only the chosen range. Fourth-order Linkwitz-Riley splits, so the three parts add up to a flat
+     * response. The part outside waits when the step delays its whole output, otherwise the joins would cancel.
+     */
+    private final class Range {
+        private final Biquad[] f=new Biquad[9];private final float[] low=new float[BLOCK],high=new float[BLOCK],late=new float[2048];
+        private boolean below,above;private int wait,w;
+        Range(){for(int i=0;i<f.length;i++)f[i]=new Biquad();}
+        /** True when the split itself changed, not just its frequency. */
+        boolean set(FxChain.Slot s,int delay){
+            boolean b=s.low()>FxChain.LOWEST,a=s.high()<FxChain.HIGHEST,changed=a!=above || b!=below || delay!=wait;
+            double lo=s.low(),hi=b?Math.max(s.high(),lo*1.2):s.high(),q=Math.sqrt(.5);
+            for(int i=0;i<2;i++){
+                f[i].pass(false,lo,q,rate);f[2+i].pass(true,lo,q,rate);
+                f[4+i].pass(false,hi,q,rate);f[6+i].pass(true,hi,q,rate);
+            }
+            f[8].all(hi,q,rate);
+            below=b;above=a;wait=delay;if(changed)reset();return changed;
+        }
+        void reset(){for(Biquad b:f)b.reset();Arrays.fill(late,0);w=0;}
+        void run(Node step,float[] x,int n){
+            if(!below && !above){step.run(x,n);return;}
+            Arrays.fill(low,0,n,0);Arrays.fill(high,0,n,0);
+            if(below){
+                System.arraycopy(x,0,low,0,n);f[0].run(low,n);f[1].run(low,n);f[2].run(x,n);f[3].run(x,n);
+                if(above)f[8].run(low,n);
+            }
+            if(above){System.arraycopy(x,0,high,0,n);f[6].run(high,n);f[7].run(high,n);f[4].run(x,n);f[5].run(x,n);}
+            step.run(x,n);
+            for(int i=0;i<n;i++){late[w]=low[i]+high[i];x[i]+=late[(w-wait)&2047];w=(w+1)&2047;}
+        }
+    }
+    private final class Offset extends Layer {
         private final float[] line=new float[1<<17];private int w,time;private float amount;
         Offset(){super(false);}
-        void tune(FxChain.Slot s){amount=s.get(0);time=Math.min(line.length-1,Math.round(s.get(1)*rate/1000));}
+        void set(FxChain.Slot s){amount=s.get(0);time=Math.min(line.length-1,Math.round(s.get(1)*rate/1000));}
         void work(float[] x,int n){
             for(int i=0;i<n;i++){line[w]=x[i];x[i]+=(line[(w-time)&(line.length-1)]-x[i])*amount;w=(w+1)&(line.length-1);}
         }
-        void reset(){super.reset();Arrays.fill(line,0);}
-        int delay(FxChain.Slot s){return s.get(0)>.95f && s.get(2)<.5f?Math.round(s.get(1)*rate/1000):0;}
+        void reset(){Arrays.fill(line,0);}
+        int delay(FxChain.Slot s){return s.get(0)>.95f && s.everywhere()?Math.round(s.get(1)*rate/1000):0;}
     }
-    private final class Delay extends Banded {
+    private final class Delay extends Layer {
         private final float[] line=new float[1<<17];private int w;
         private final Biquad low=new Biquad(),high=new Biquad();
         private float amount,target,time=-1,feedback,drive,depth;private double phase,speed;
         Delay(){super(true);}
-        void tune(FxChain.Slot s){
+        void set(FxChain.Slot s){
             amount=s.get(0)*.9f;target=s.get(1)*rate/1000;feedback=s.get(2)*.92f;
             low.pass(true,s.get(3),1.084,rate);high.pass(false,s.get(4),1.084,rate);
             drive=s.get(5)*18;depth=s.get(6)*.006f*rate;speed=2*Math.PI*s.get(7)/rate;if(time<0)time=target;
@@ -205,31 +230,31 @@ final class FxEngine {
                 x[i]=y*amount;
             }
         }
-        void reset(){super.reset();Arrays.fill(line,0);low.reset();high.reset();}
+        void reset(){Arrays.fill(line,0);low.reset();high.reset();}
     }
-    private final class Deess extends Banded {
+    private final class Deess extends Layer {
         private final Compressor c=new Compressor();
         Deess(){super(false);}
-        void tune(FxChain.Slot s){c.set(s.get(1),s.get(2),6,s.get(3),s.get(4),0,s.get(0));c.plain();}
+        void set(FxChain.Slot s){c.set(s.get(1),s.get(2),6,s.get(3),s.get(4),0,s.get(0));c.plain();}
         void work(float[] x,int n){c.run(x,n);}
-        void reset(){super.reset();c.reset();}
+        void reset(){c.reset();}
     }
-    private final class Formant extends Banded {
+    private final class Formant extends Layer {
         private final Biquad[] f={new Biquad(),new Biquad(),new Biquad()};private float mix;private final float[] wet=new float[BLOCK];
         Formant(){super(false);}
-        void tune(FxChain.Slot s){
+        void set(FxChain.Slot s){
             float scale=.72f+s.get(7)*.56f,gain=s.get(0);mix=s.get(8);float[] share={1,.7f,.45f};
             for(int i=0;i<3;i++)f[i].peak(s.get(1+i)*scale,s.get(4+i),gain*share[i],rate);
         }
         void work(float[] x,int n){System.arraycopy(x,0,wet,0,n);for(Biquad b:f)b.run(wet,n);blend(x,wet,n,mix);}
-        void reset(){super.reset();for(Biquad b:f)b.reset();}
+        void reset(){for(Biquad b:f)b.reset();}
     }
-    private final class Shift extends Banded {
+    private final class Shift extends Layer {
         private final Pitch p=new Pitch();private float mix;private final float[] wet=new float[BLOCK];
         Shift(){super(false);}
-        void tune(FxChain.Slot s){p.ratio(Math.pow(2,(s.get(0)+s.get(1)/100)/12));mix=s.get(2);}
+        void set(FxChain.Slot s){p.ratio(Math.pow(2,(s.get(0)+s.get(1)/100)/12));mix=s.get(2);}
         void work(float[] x,int n){if(p.idle())return;System.arraycopy(x,0,wet,0,n);p.run(wet,n);blend(x,wet,n,mix);}
-        void reset(){super.reset();p.reset();}
+        void reset(){p.reset();}
         int delay(FxChain.Slot s){return s.get(0)==0 && s.get(1)==0 || s.get(2)<.95f?0:Pitch.TYPICAL;}
     }
     /** Follows a single voice or note and moves it to the nearest note of the key. */
@@ -292,6 +317,10 @@ final class FxEngine {
         void band(boolean notch,double hz,double q,int rate){
             double w=2*Math.PI*Math.min(hz,rate*.45)/rate,c=Math.cos(w),a=Math.sin(w)/(2*q);
             if(notch)set(1,-2*c,1,1+a,-2*c,1-a);else set(a,0,-a,1+a,-2*c,1-a);
+        }
+        void all(double hz,double q,int rate){
+            double w=2*Math.PI*Math.min(hz,rate*.45)/rate,c=Math.cos(w),a=Math.sin(w)/(2*q);
+            set(1-a,-2*c,1+a,1+a,-2*c,1-a);
         }
         void peak(double hz,double q,double gain,int rate){
             double w=2*Math.PI*hz/rate,c=Math.cos(w),a=Math.sin(w)/(2*q),g=Math.pow(10,gain/40);
@@ -501,15 +530,19 @@ final class FxEngine {
             System.arraycopy(in,HOP,in,0,HOP);
         }
         int delay(FxChain.Slot s){return room==null?0:FFT;}
+        boolean late(){return true;}
     }
     /** Averages three seconds of a quiet room for the "room" step. */
     static final class RoomStudy {
         private final float[] tape=new float[FFT],re=new float[FFT],im=new float[FFT],result=new float[BINS],window=window();
-        private final int goal;private int at;private volatile int frames;
-        RoomStudy(int rate){goal=3*rate/FFT;}
+        private final int goal,rate;private int at;private float env;private volatile float loud;private volatile int frames;
+        RoomStudy(int rate){goal=3*rate/FFT;this.rate=rate;}
+        /** Where a gate stays closed for everything heard so far, in dB. Follows the level like the gate does. */
+        float threshold(){return Math.max(-80,Math.min(0,Math.round(2*(20*(float)Math.log10(Math.max(1e-5f,loud))+4))*.5f));}
         float progress(){return (float)frames/goal;}
         void add(float[] x,int n){
             for(int i=0;i<n && frames<goal;i++){
+                float a=Math.abs(x[i]);env+=(a-env)*(a>env?125f:12.5f)/rate;if(env>loud)loud=env;
                 tape[at++]=x[i];if(at<FFT)continue;
                 at=0;for(int k=0;k<FFT;k++){re[k]=tape[k]*window[k];im[k]=0;}
                 SMALL.run(re,im,false);
@@ -546,12 +579,12 @@ final class FxEngine {
         }
     }
     /** Partitioned convolution. The direct sound is never delayed. */
-    private final class Reverb extends Banded {
+    private final class Reverb extends Layer {
         private final int parts;private final float[] xr,xi,in=new float[FFT],out=new float[HOP],re=new float[FFT],im=new float[FFT],line=new float[8192];
         private final Biquad low=new Biquad(),high=new Biquad(),damp=new Biquad();
         private int at,head,w,wait;private float amount;
         Reverb(Impulse i){super(true);parts=i.parts;xr=new float[parts*BINS];xi=new float[parts*BINS];}
-        void tune(FxChain.Slot s){
+        void set(FxChain.Slot s){
             amount=s.get(0)*.85f;
             // The block size already adds 512 samples.
             wait=Math.max(0,Math.min(8191,Math.round(s.get(2)*rate/1000)-HOP));
@@ -581,7 +614,7 @@ final class FxEngine {
             System.arraycopy(re,HOP,out,0,HOP);System.arraycopy(in,HOP,in,0,HOP);
             head=(head+1)%parts;
         }
-        void reset(){super.reset();for(float[] f:new float[][]{in,out,xr,xi,line})Arrays.fill(f,0);low.reset();high.reset();damp.reset();}
+        void reset(){for(float[] f:new float[][]{in,out,xr,xi,line})Arrays.fill(f,0);low.reset();high.reset();damp.reset();}
     }
     /** Looks for narrow peaks that stay, and places up to six notches on them. */
     private final class Howl extends Node {

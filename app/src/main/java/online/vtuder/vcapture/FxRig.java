@@ -15,18 +15,34 @@ final class FxRig {
     private static FxRig instance;
     static synchronized FxRig get(Context c){if(instance==null)instance=new FxRig(c.getApplicationContext());return instance;}
     /** Nothing changes for people who have not set the effector up. */
-    static boolean wanted(Context c){SharedPreferences p=store(c);return FxIo.READY && p.contains("chain") && p.getBoolean("live",true);}
+    static boolean wanted(Context c){SharedPreferences p=store(c);return FxIo.READY && p.contains("live") && p.getBoolean("live",true);}
     static SharedPreferences store(Context c){return c.getSharedPreferences("effector",Context.MODE_PRIVATE);}
 
     private final Context app;private final SharedPreferences prefs;private final AudioManager manager;
-    final FxEngine engine=new FxEngine(RATE);
-    private FxChain chain;
+    // Input 1 and 2 of an interface have their own list. Anything with one input uses the first.
+    private final FxEngine[] engines={new FxEngine(RATE),new FxEngine(RATE)};
+    private final FxEngine sum=new FxEngine(RATE);
+    private final FxChain[] chains={FxChain.EMPTY,FxChain.EMPTY};
+    private final float[][] rooms=new float[2][];
+    private final boolean[] played=new boolean[2];
+    private String base="",baseName="";
+    private volatile int inputs=1,editing;
+    volatile int bound;
+    /** A second microphone takes away what always comes from one direction. Forgotten when the app ends, as the places change. */
+    volatile boolean second,paired;
+    volatile String pairing="";
+    private volatile FxCancel cancel;
+    private volatile FxCancel.Study places;
+    FxCancel cancelling(){return cancel;}
+    FxCancel.Study learning(){return places;}
+    void learnPlaces(){cancel=null;places=new FxCancel.Study(RATE);}
+    void learned(FxCancel found){places=null;cancel=found;}
+    volatile boolean clean;
     private int solo=-1;
-    private float[] room;
     volatile boolean on,monitor,live;
     volatile int input,channel,output,volume;
     volatile String status="停止中",inputName="",outputName="";
-    volatile boolean failed,running,usbInput;
+    volatile boolean failed,running;
     volatile int ioDelay=-1,dropouts;
     private final Set<Object> holders=new HashSet<>();
     private Thread worker;
@@ -38,10 +54,10 @@ final class FxRig {
 
     private FxRig(Context c){
         app=c;prefs=store(c);manager=c.getSystemService(AudioManager.class);
-        chain=FxChain.decode(prefs.getString("chain",null));
         on=prefs.getBoolean("on",true);monitor=prefs.getBoolean("monitor",true);live=prefs.getBoolean("live",true);
         input=prefs.getInt("input",AUTO);channel=prefs.getInt("channel",0);output=prefs.getInt("output",AUTO);volume=prefs.getInt("volume",80);
-        room=floats(prefs.getString("room",""));apply();
+        clean=prefs.getBoolean("clean",false);second=prefs.getBoolean("second",false);
+        bind(prefs.getString("last","phone"),prefs.getString("lastName","スマホのマイク"),prefs.getInt("lastInputs",1),false);
     }
     private static float[] floats(String s){
         String[] v=s.split(",");if(v.length!=FxEngine.BINS)return null;
@@ -49,20 +65,50 @@ final class FxRig {
         try{for(int i=0;i<r.length;i++){r[i]=Float.parseFloat(v[i]);if(!(r[i]>=0 && r[i]<1e6f))return null;}}catch(NumberFormatException e){return null;}
         return r;
     }
-    private void apply(){engine.set(solo<0?chain:chain.solo(solo),on,room);}
-    FxChain chain(){return chain;}
-    void chain(FxChain next){chain=next;if(chain.find(solo)==null)solo=-1;save();apply();}
+    private synchronized void apply(){
+        for(int i=0;i<2;i++)engines[i].set(solo<0 || i!=current()?chains[i]:chains[i].solo(solo),on,rooms[i]);
+        sum.set(FxChain.EMPTY,true,null);
+    }
+    /** Loads what was set for this device. Each device, and each of its inputs, remembers its own list. */
+    private synchronized void bind(String key,String name,int count,boolean keep){
+        inputs=count;
+        if(!key.equals(base)){
+            base=key;baseName=name;solo=-1;learned(null);
+            for(int i=0;i<2;i++){
+                String k=key+"#"+(i+1);chains[i]=FxChain.decode(prefs.getString("chain:"+k,null));rooms[i]=floats(prefs.getString("room:"+k,""));
+                played[i]=prefs.getBoolean("played:"+k,!key.equals("phone") && !key.equals("wired"));
+            }
+            if(keep)prefs.edit().putString("last",key).putString("lastName",name).putInt("lastInputs",count).apply();
+        }
+        apply();bound++;
+    }
+    /** Both inputs are in use at once, each through its own list. */
+    boolean both(){return inputs==2 && channel==2 && !second;}
+    boolean two(){return inputs==2;}
+    int current(){return inputs<2?0:channel==2?(second?0:editing):channel;}
+    void edit(int n){editing=n;solo(-1);}
+    String target(){return baseName+(inputs==2?" 入力"+(current()+1):"");}
+    FxEngine engine(){return engines[current()];}
+    float outputPeak(){return both()?sum.outputPeak:engine().outputPeak;}
+    float latencyMs(){return (cancel==null?0:cancel.delay*1000f/RATE)+(both()?Math.max(engines[0].latencyMs(),engines[1].latencyMs())+sum.latencyMs():engine().latencyMs());}
+    synchronized FxChain chain(){return chains[current()];}
+    synchronized void chain(FxChain next){chains[current()]=next;if(next.find(solo)==null)solo=-1;save();apply();}
     void solo(int id){solo=id;apply();}
     int solo(){return solo;}
-    boolean hasRoom(){return room!=null;}
-    void room(float[] bins){
-        room=bins;StringBuilder s=new StringBuilder();
+    synchronized boolean hasRoom(){return rooms[current()]!=null;}
+    synchronized void room(float[] bins){
+        int at=current();rooms[at]=bins;StringBuilder s=new StringBuilder();
         if(bins!=null)for(int i=0;i<bins.length;i++)s.append(i==0?"":",").append(bins[i]);
-        prefs.edit().putString("room",s.toString()).apply();apply();
+        prefs.edit().putString("room:"+base+"#"+(at+1),s.toString()).apply();apply();
     }
+    /** An instrument does not push the backing down, a voice does. */
+    synchronized boolean played(){return played[current()];}
+    synchronized void played(boolean value){int at=current();played[at]=value;prefs.edit().putBoolean("played:"+base+"#"+(at+1),value).apply();}
+    boolean instrument(){return both()?played[0] && played[1]:played[current()];}
     void enable(boolean value){on=value;save();apply();}
-    void save(){
-        prefs.edit().putString("chain",chain.encode()).putBoolean("on",on).putBoolean("monitor",monitor).putBoolean("live",live)
+    synchronized void save(){
+        int at=current();
+        prefs.edit().putString("chain:"+base+"#"+(at+1),chains[at].encode()).putBoolean("clean",clean).putBoolean("second",second).putBoolean("on",on).putBoolean("monitor",monitor).putBoolean("live",live)
             .putInt("input",input).putInt("channel",channel).putInt("output",output).putInt("volume",volume).apply();
     }
     /** Reopens the devices with the current choices. */
@@ -129,9 +175,9 @@ final class FxRig {
         AudioDeviceInfo in=source();
         if(in==null)return input==USB?"USBオーディオインターフェースが見つかりません":"音声入力が見つかりません";
         boolean usb=usb(in);int most=0;for(int n:in.getChannelCounts())most=Math.max(most,n);
-        int channels=usb && most!=1?2:1;
-        long io=FxIo.open(in.getId(),channels,RATE);
-        if(io==0 && channels==2){channels=1;io=FxIo.open(in.getId(),1,RATE);}
+        int channels=usb?(most!=1?2:1):second && in.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC?2:1;
+        long io=FxIo.open(in.getId(),channels,RATE,clean && !usb && !second);
+        if(io==0 && channels==2){channels=1;io=FxIo.open(in.getId(),1,RATE,clean && !usb);}
         if(io==0)return name(in)+" を開けません。ほかのアプリが使っていないか確認してください";
         try{
             String note="";outputName="なし";boolean play=false;
@@ -142,19 +188,47 @@ final class FxRig {
                 else if(FxIo.monitor(io,out.getId(),RATE)){play=true;outputName=name(out);}
                 else note=name(out)+" から音を出せません";
             }
-            inputName=name(in);usbInput=usb;failed=false;running=true;status=note;
+            inputName=name(in);failed=false;
+            bind(usb?"usb:"+in.getProductName():in.getType()==AudioDeviceInfo.TYPE_WIRED_HEADSET?"wired":"phone",inputName,usb?channels:1,true);
+            // An earphone microphone near the mouth with the phone's own one, or two separate ones of the phone.
+            boolean side=false;AudioDeviceInfo helper=null;
+            if(second && !usb && channels==1)for(AudioDeviceInfo d:manager.getDevices(AudioManager.GET_DEVICES_INPUTS))
+                if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC && d.getId()!=in.getId() && FxIo.pair(io,d.getId(),RATE)){side=true;helper=d;break;}
+            // Two streams have a new distance in time whenever they start.
+            if(side)learned(null);
+            paired=side || channels==2;pairing=side?name(in)+"＋"+name(helper):channels==2?(usb?"入力1＋入力2":"スマホの左右のマイク"):"";
+            int lost=FxIo.info(io,4,RATE);
+
+            running=true;status=note;
             int frames=Math.max(64,Math.min(480,FxIo.info(io,0,RATE)));
-            float[] raw=new float[frames*channels],x=new float[frames];
+            float[] raw=new float[frames*channels],x=new float[frames],y=new float[frames];
             int idle=0;long check=0;
             while(now==version){
                 int n=FxIo.read(io,raw,frames);
                 if(n<0)return inputName+" が外れました";
                 if(n==0){if(++idle>10)return inputName+" から音が届きません";continue;}
-                idle=0;int pick=channel;
+                idle=0;boolean both=both();int pick=current();
                 if(channels==1)System.arraycopy(raw,0,x,0,n);
-                else for(int i=0;i<n;i++)x[i]=pick==0?raw[2*i]:pick==1?raw[2*i+1]:.5f*(raw[2*i]+raw[2*i+1]);
-                FxEngine.RoomStudy s=study;if(s!=null)s.add(x,n);
-                engine.process(x,n);
+                else if(second)for(int i=0;i<n;i++){x[i]=raw[2*i+pick];y[i]=raw[2*i+1-pick];}
+                else if(both)for(int i=0;i<n;i++){x[i]=raw[2*i];y[i]=raw[2*i+1];}
+                else for(int i=0;i<n;i++)x[i]=raw[2*i+pick];
+                if(side){
+                    int got=FxIo.readPair(io,y,n);
+                    if(got<0)return "2本目のマイクが外れました";
+                    // A gap moves the two against each other, so what was learned no longer fits.
+                    int gaps=FxIo.info(io,4,RATE);
+                    if(got<n || gaps!=lost){
+                        java.util.Arrays.fill(y,Math.max(0,got),n,0);lost=gaps;
+                        if(cancel!=null || places!=null){learned(null);status="マイクの音が一瞬途切れました。テレビの音を覚え直してください";}
+                    }
+                }
+                if(second && (side || channels==2)){
+                    FxCancel.Study p=places;if(p!=null)p.add(x,y,n);
+                    FxCancel c=cancel;if(c!=null)c.run(x,y,n);
+                }
+                FxEngine.RoomStudy s=study;if(s!=null)s.add(both && pick==1?y:x,n);
+                engines[both?0:pick].process(x,n);
+                if(both){engines[1].process(y,n);for(int i=0;i<n;i++)x[i]+=y[i];sum.process(x,n);}
                 feed(x,n);
                 if(play){
                     float gain=volume*volume*1e-4f;for(int i=0;i<n;i++)x[i]*=gain;

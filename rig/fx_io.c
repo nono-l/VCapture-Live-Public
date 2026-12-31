@@ -4,10 +4,10 @@
 #include <stdlib.h>
 #include <time.h>
 
-typedef struct {AAudioStream *in,*out;int inChannels,burst,outBurst,xruns;} Rig;
+typedef struct {AAudioStream *in,*out,*side;int inChannels,burst,outBurst,xruns;} Rig;
 #define FN(r,name) JNIEXPORT r JNICALL Java_online_vtuder_vcapture_FxIo_##name
 
-static AAudioStream *start(int input,int device,int channels,int rate) {
+static AAudioStream *start(int input,int device,int channels,int rate,int preset) {
     AAudioStreamBuilder *b=NULL;AAudioStream *s=NULL;
     if (AAudio_createStreamBuilder(&b)!=AAUDIO_OK) return NULL;
     AAudioStreamBuilder_setDirection(b,input?AAUDIO_DIRECTION_INPUT:AAUDIO_DIRECTION_OUTPUT);
@@ -17,7 +17,7 @@ static AAudioStream *start(int input,int device,int channels,int rate) {
     AAudioStreamBuilder_setFormat(b,AAUDIO_FORMAT_PCM_FLOAT);
     AAudioStreamBuilder_setPerformanceMode(b,AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
     AAudioStreamBuilder_setSharingMode(b,AAUDIO_SHARING_MODE_EXCLUSIVE); /* falls back to shared */
-    if (input) AAudioStreamBuilder_setInputPreset(b,10); /* VOICE_PERFORMANCE: no voice processing, live monitoring */
+    if (input) AAudioStreamBuilder_setInputPreset(b,preset);
     else {AAudioStreamBuilder_setUsage(b,AAUDIO_USAGE_MEDIA);AAudioStreamBuilder_setContentType(b,AAUDIO_CONTENT_TYPE_MUSIC);}
     aaudio_result_t r=AAudioStreamBuilder_openStream(b,&s);
     AAudioStreamBuilder_delete(b);
@@ -29,9 +29,10 @@ static AAudioStream *start(int input,int device,int channels,int rate) {
 }
 static void end(AAudioStream *s) {if (s) {AAudioStream_requestStop(s);AAudioStream_close(s);}}
 
-FN(jlong,open)(JNIEnv *env,jclass c,jint device,jint channels,jint rate) {
+FN(jlong,open)(JNIEnv *env,jclass c,jint device,jint channels,jint rate,jboolean clean) {
     Rig *r=calloc(1,sizeof(Rig));if (!r) return 0;
-    r->in=start(1,device,channels,rate);
+    /* 10 VOICE_PERFORMANCE: unprocessed, for live monitoring. 7 VOICE_COMMUNICATION: the phone's own noise reduction. */
+    r->in=start(1,device,channels,rate,clean?7:10);
     if (!r->in) {free(r);return 0;}
     /* Never record from a different microphone than the one which was chosen. */
     int32_t got=AAudioStream_getDeviceId(r->in);
@@ -39,9 +40,30 @@ FN(jlong,open)(JNIEnv *env,jclass c,jint device,jint channels,jint rate) {
     r->inChannels=channels;r->burst=AAudioStream_getFramesPerBurst(r->in);
     return (jlong)(intptr_t)r;
 }
+FN(jboolean,pair)(JNIEnv *env,jclass c,jlong h,jint device,jint rate) {
+    Rig *r=(Rig*)(intptr_t)h;
+    r->side=start(1,device,1,rate,10);
+    if (!r->side) return JNI_FALSE;
+    int32_t got=AAudioStream_getDeviceId(r->side),first=AAudioStream_getDeviceId(r->in);
+    if (got!=device || got==first || AAudioStream_requestStart(r->side)!=AAUDIO_OK) {end(r->side);r->side=NULL;return JNI_FALSE;}
+    /* Wait for both, then throw away what is queued, so they run side by side from here. */
+    float block[2048];int size=2048/r->inChannels;
+    AAudioStream_read(r->side,block,64,500000000LL);
+    while (AAudioStream_read(r->in,block,size,0)>0) {}
+    while (AAudioStream_read(r->side,block,2048,0)>0) {}
+    return JNI_TRUE;
+}
+FN(jint,readPair)(JNIEnv *env,jclass c,jlong h,jfloatArray data,jint frames) {
+    Rig *r=(Rig*)(intptr_t)h;float block[2048];
+    if (!r->side) return 0;
+    if (frames>2048) frames=2048;
+    int n=AAudioStream_read(r->side,block,frames,100000000LL);
+    if (n>0) (*env)->SetFloatArrayRegion(env,data,0,n,block);
+    return n;
+}
 FN(jboolean,monitor)(JNIEnv *env,jclass c,jlong h,jint device,jint rate) {
     Rig *r=(Rig*)(intptr_t)h;
-    end(r->out);r->out=start(0,device,2,rate);r->xruns=0;
+    end(r->out);r->out=start(0,device,2,rate,0);r->xruns=0;
     if (!r->out) return JNI_FALSE;
     r->outBurst=AAudioStream_getFramesPerBurst(r->out);
     int size=r->outBurst*2;if (size<r->burst+r->outBurst) size=r->burst+r->outBurst;
@@ -81,12 +103,13 @@ static int64_t age(AAudioStream *s,int input,int rate) {
     int64_t when=at+(position-frame)*1000000000LL/rate;
     return input?now-when:when-now;
 }
-/* 0 burst, 1 input delay in us, 2 output delay in us, 3 output dropouts. Below 0 when unknown. */
+/* 0 burst, 1 input delay in us, 2 output delay in us, 3 output dropouts, 4 lost input. Below 0 when unknown. */
 FN(jint,info)(JNIEnv *env,jclass c,jlong h,jint what,jint rate) {
     Rig *r=(Rig*)(intptr_t)h;
     if (what==0) return r->burst;
     if (what==3) return r->xruns;
+    if (what==4) return AAudioStream_getXRunCount(r->in)+(r->side?AAudioStream_getXRunCount(r->side):0);
     int64_t v=age(what==1?r->in:r->out,what==1,rate);
     return v<0 || v>2000000000LL?-1:(jint)(v/1000);
 }
-FN(void,close)(JNIEnv *env,jclass c,jlong h) {Rig *r=(Rig*)(intptr_t)h;end(r->in);end(r->out);free(r);}
+FN(void,close)(JNIEnv *env,jclass c,jlong h) {Rig *r=(Rig*)(intptr_t)h;end(r->in);end(r->side);end(r->out);free(r);}

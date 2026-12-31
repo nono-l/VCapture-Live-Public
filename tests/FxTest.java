@@ -24,6 +24,15 @@ public final class FxTest {
     static double cents(double a,double b){return 1200*Math.log(a/b)/Math.log(2);}
     static float peak(float[] x){float p=0;for(float v:x)p=Math.max(p,Math.abs(v));return p;}
 
+    /** Direct sound and a decaying tail of 250 ms at 48 kHz, tail energy relative to the direct sound at 1 m. */
+    static float[] path(float[] in,int delay,double level,double echo,Random r){
+        int n=12000;float[] h=new float[n];double sum=0;for(int i=delay+100;i<n;i+=7){double v=r.nextGaussian()*Math.exp(-i/2600.);h[i]=(float)v;sum+=v*v;}
+        for(int i=0;i<n;i++)h[i]*=Math.sqrt(echo/sum);
+        h[delay]=(float)level;float[] out=new float[in.length];
+        for(int k=0;k<n;k++)if(h[k]!=0)for(int i=k;i<in.length;i++)out[i]+=h[k]*in[i-k];
+        return out;
+    }
+
     public static void main(String[] a){
         // Empty list and switched-off effects.
         float[] in=string(110,R);
@@ -48,6 +57,27 @@ public final class FxTest {
         System.out.println("ok  "+FxChain.KINDS.length+" kinds stay finite and below -1 dB at every extreme");
         FxEngine bad=engine(FxChain.preset(6));float[] nan=new float[960];Arrays.fill(nan,Float.NaN);bad.process(nan,960);
         ok(rms(run(bad,in,96),R/2,R)>.01,"recovers after broken input");
+        // The range of every kind: outside stays, inside is worked on.
+        Random z=new Random(5);float[] hiss=new float[4*R];for(int i=0;i<hiss.length;i++)hiss[i]=(float)(z.nextGaussian()*.01);
+        FxEngine.RoomStudy hear=new FxEngine.RoomStudy(R);hear.add(hiss,hiss.length);
+        double most=0;
+        for(FxChain.Kind k:FxChain.KINDS)for(double hz:new double[]{90,12500}){
+            FxChain c=FxChain.EMPTY.add(k.id,"下限",800,"上限",3000);if(k.id.equals("gain"))c=c.set(c.slots.get(0).id,0,12);if(k.id.equals("pitch"))c=c.set(c.slots.get(0).id,0,-12);
+            FxEngine e=new FxEngine(R);e.set(c,true,hear.result());float[] s=tone(hz,.1,R);double g=Math.abs(db(at(run(e,s,96),R/2,hz),at(s,R/2,hz)));
+            most=Math.max(most,g);if(g>.5)throw new AssertionError("range "+k.id+" "+hz+" Hz: "+g+" dB");
+        }
+        System.out.println("ok  all "+FxChain.KINDS.length+" kinds leave 90 Hz and 12.5 kHz alone with a range of 800-3000 Hz, within "+String.format("%.2f dB",most));
+        double flat=0;
+        for(double[] g:new double[][]{{800,3000},{20,250},{2000,20000},{250,320}})for(double hz=30;hz<18000;hz*=1.3){
+            float[] s=tone(hz,.1,R);flat=Math.max(flat,Math.abs(db(at(run(FxChain.EMPTY.add("limiter","シーリング",0,"下限",g[0],"上限",g[1]),s),R/2,hz),.1)));
+        }
+        ok(flat<.1,"a range alone does not colour the sound: "+String.format("%.3f dB",flat));
+        FxChain middle=FxChain.EMPTY.add("gain","音量",12,"下限",250,"上限",2000);
+        for(double hz:new double[]{60,700,9000}){float[] s=tone(hz,.05,R);double g=db(at(run(middle,s),R/2,hz),.05);ok(Math.abs(g-(hz==700?12:0))<.6,"+12 dB on 250-2000 Hz gives "+String.format("%.1f dB at %.0f Hz",g,hz));}
+        for(String k:new String[]{"lowpass","highpass","notch","bandpass","peak","compressor","phase","delay","reverb"}){
+            float[] s=tone(1000,.3,R);float[] wide=run(FxChain.EMPTY.add(k),s),part=run(FxChain.EMPTY.add(k,"下限",120,"上限",9000),s);double g=db(rms(part,R/2,R),rms(wide,R/2,R));
+            if(k.equals("reverb") || k.equals("delay")?Math.abs(g)>4:Math.abs(g)>(k.equals("notch")?99:1))throw new AssertionError("inside "+k+" "+g);
+        }
         // Bass.
         for(double hz:new double[]{30.87,41.2,55,98}){
             float[] s=tone(hz,.1,2*R),o=run(FxChain.preset(0),s);double g=db(at(o,R,hz),at(s,R,hz)),mid=db(at(run(FxChain.preset(0),tone(400,.1,2*R)),R,400),.1);
@@ -81,10 +111,36 @@ public final class FxTest {
         ok(cut<-8,"learned room noise "+Math.round(cut)+" dB");
         float[] ring=tone(2500,.3,4*R);cut=db(rms(run(FxChain.EMPTY.add("howl","速さ",1,"深さ",1),ring),3*R,4*R),rms(ring,3*R,4*R));
         ok(cut<-10,"feedback tone "+Math.round(cut)+" dB");
+        // A television in the room. Bursts of noise like speech, then a close voice 20 dB louder.
+        float[] tv=new float[6*R];for(int i=0;i<tv.length;i++)tv[i]=(float)(q.nextGaussian()*.012*(.55+.45*Math.sin(2*Math.PI*3*i/R)));
+        FxEngine.RoomStudy tele=new FxEngine.RoomStudy(R);tele.add(tv,3*R);
+        FxChain chat=FxChain.preset(8);chat=chat.set(chat.slots.get(1).id,0,tele.threshold());float[] both=tv.clone(),voice=string(180,R);
+        for(int i=0;i<R;i++)both[4*R+i]+=.45f*voice[i];
+        float[] heard=run(chat,both);double shut=db(rms(heard,3*R,4*R),rms(tv,3*R,4*R)),open=db(rms(heard,4*R+R/4,5*R),rms(both,4*R+R/4,5*R));
+        ok(shut<-18 && open>-3,"TV between words "+Math.round(shut)+" dB, voice "+Math.round(open)+" dB, gate at "+tele.threshold()+" dB");
+        // Two microphones, a television with room echo at 1.5 m and 0.5 m, and a close voice.
+        Random w=new Random(11);int len=6*R;float[] show=new float[len];double soft=0;
+        for(int i=0;i<len;i++){soft+=(w.nextGaussian()-soft)*.25;show[i]=(float)(soft*.06*(.6+.4*Math.sin(2*Math.PI*3*i/R)));}
+        float[] talk=string(180,len);for(int i=0;i<len;i++)talk[i]*=.3f;
+        for(int room=0;room<2;room++){
+            double far=room==0?.05:.18;
+            float[] t1=path(show,210,.4,far,w),t2=path(show,70,1,far,w),v1=path(talk,7,1,far*.2,w),v2=path(talk,150,.08,far*.2,w);
+            FxCancel.Study two=new FxCancel.Study(R);two.add(t1,t2,5*R);long began=System.nanoTime();FxCancel c=two.solve();double took=(System.nanoTime()-began)/1e9;
+            float[] tvOnly=t1.clone(),voiceOnly=v1.clone();c.run(tvOnly,t2,len);FxCancel.Study again=new FxCancel.Study(R);again.add(t1,t2,5*R);again.solve().run(voiceOnly,v2,len);
+            double tvCut=db(rms(tvOnly,5*R,len),rms(t1,5*R,len)),kept=db(rms(voiceOnly,5*R,len),rms(v1,5*R,len));
+            ok(tvCut<(room==0?-9:-4) && Math.abs(kept)<2,(room==0?"dry":"echoing")+" room: TV "+Math.round(tvCut)+" dB (shown "+Math.round(c.reduction)+"), voice "+String.format("%.1f",kept)+" dB, solved in "+String.format("%.1f s",took));
+        }
+        float[] near=path(show,300,.4,.05,w),away=path(show,70,1,.05,w);
+        for(int shift:new int[]{-3000,2500}){
+            float[] slid=new float[len];for(int i=0;i<len;i++)if(i-shift>=0 && i-shift<len)slid[i]=away[i-shift];
+            FxCancel.Study two=new FxCancel.Study(R);two.add(near,slid,5*R);FxCancel c=two.solve();float[] left=near.clone();c.run(left,slid,5*R);
+            double g=db(rms(left,4*R,5*R-3000),rms(near,4*R,5*R-3000));ok(g<-9,"streams "+shift+" samples apart: TV "+Math.round(g)+" dB, delay "+c.delay);
+        }
+        FxCancel.Study same=new FxCancel.Study(R);same.add(show,show,5*R);ok(same.solve()==null && same.problem!=null,"one microphone sent twice is refused");
         // Saving.
         for(int i=0;i<FxChain.PRESETS.length;i++){FxChain c=FxChain.preset(i);if(!FxChain.decode(c.encode()).encode().equals(c.encode()))throw new AssertionError("save "+i);}
         FxChain t=FxChain.preset(2);t=t.enable(t.slots.get(1).id,false);ok(FxChain.decode(t.encode()).encode().equals(t.encode()),"save and load");
-        ok(FxChain.decode("fx1|nope,1,2|gain,1,9999|gate,1,x,NaN").encode().startsWith("fx1|gain,1,24.0|gate,1,-36.0"),"damaged save is limited");
+        ok(FxChain.decode("fx2|nope,1,2|gain,1,9999|gate,1,x,NaN").encode().startsWith("fx2|gain,1,24.0,20.0,20000.0|gate,1,-36.0"),"damaged save is limited");
         FxChain full=FxChain.EMPTY;for(int i=0;i<30;i++)full=full.add("gain");ok(full.slots.size()==FxChain.LIMIT,"list limit");
         // The broadcast at 44.1 kHz.
         FxEngine.Rate rate=new FxEngine.Rate(R,44100);short[] block=new short[256],part=new short[512];float[] made=new float[44100];int count=0;
@@ -94,7 +150,7 @@ public final class FxTest {
         // Backing is kept while an instrument plays.
         for(boolean usb:new boolean[]{false,true}){
             Commentary mix=new Commentary(true);mix.instrument=()->usb;mix.mic.attach(()->new LiveMic.Source(){public int read(short[] b){Arrays.fill(b,(short)9000);return b.length;}public void close(){}});
-            for(int i=0;i<500 && !mix.mic.sending();i++)try{Thread.sleep(2);}catch(InterruptedException z){}
+            for(int i=0;i<500 && !mix.mic.sending();i++)try{Thread.sleep(2);}catch(InterruptedException ie){}
             short[] mic=new short[480],bed=new short[960],bgm=new short[960];Arrays.fill(mic,(short)9000);mix.bgmVolume=100;
             for(int i=0;i<200;i++){Arrays.fill(bed,(short)0);Arrays.fill(bgm,(short)5000);mix.mix(bed,mic,480,R,-1,bgm);}
             int back=bed[900]-9000;mix.mic.close();ok(usb?back>4800:back<1700,(usb?"instrument leaves the backing at ":"voice lowers the backing to ")+back);

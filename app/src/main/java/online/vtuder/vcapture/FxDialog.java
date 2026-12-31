@@ -18,7 +18,9 @@ final class FxDialog {
     private final Dialog dialog;
     private final LinearLayout page,list;
     private final Button power,compare,add;
-    private final TextView state,meter,count;
+    private final TextView state,meter,count,heading,places;
+    private final LinearLayout both;private final Button[] sides=new Button[2];
+    private final CheckBox clean,played;private final Button learn,forget;private Dialog editor;private int shown;private boolean mic,held;
     private final Button[] inputs=new Button[3],channels=new Button[3],outputs=new Button[3];
     private final Object key=new Object();
     private FxChain other;
@@ -62,11 +64,18 @@ final class FxDialog {
         state=text(page,"",13,MINT,6);state.setMinLines(2);meter=text(page,"",13,TEXT,2);meter.setTypeface(android.graphics.Typeface.MONOSPACE);
 
         text(page,"入力",15,TEXT,10);
-        String[] in={"自動","USBオーディオIF","スマホのマイク"},ch={"入力1","入力2","1と2を混ぜる"},out={"自動","USBオーディオIF","スマホ側"};
+        String[] in={"自動","USBオーディオIF","スマホのマイク"},ch={"入力1","入力2","1と2を同時に"},out={"自動","USBオーディオIF","スマホ側"};
         LinearLayout r=row(page);for(int i=0;i<3;i++){int n=i;inputs[i]=button(r,in[i],0,()->{rig.input=n;device();});}
-        r=row(page);for(int i=0;i<3;i++){int n=i;channels[i]=button(r,ch[i],0,()->{rig.channel=n;rig.save();refresh();});}
+        r=row(page);for(int i=0;i<3;i++){int n=i;channels[i]=button(r,ch[i],0,()->{rig.solo(-1);rig.save();rig.channel=n;switched();});}
 
-        text(page,"エフェクト（上から順にかかります）",15,TEXT,14);
+        clean=check("スマホ本体の雑音除去を使う（声向け）",rig.clean,v->{rig.clean=v;device();});
+
+        check("2本目のマイクでテレビの音を引く",rig.second,v->{rig.solo(-1);rig.save();rig.second=v;rig.learned(null);device();switched();});
+        places=text(page,"",12,SUB,0);places.setMinLines(2);
+        LinearLayout teach=row(page);learn=button(teach,"テレビの音を覚える（5秒）",0,this::places);forget=button(teach,"忘れる",90,()->{rig.learned(null);explain();});
+
+        heading=text(page,"",15,TEXT,14);
+        both=row(page);for(int i=0;i<2;i++){int n=i;sides[i]=button(both,"入力"+(i+1)+"の並び",0,()->{rig.save();rig.edit(n);switched();});}
         count=text(page,"",12,SUB,0);
         list=new LinearLayout(host);list.setOrientation(LinearLayout.VERTICAL);page.addView(list,-1,-2);
         r=row(page);add=button(r,"＋ エフェクトを足す",0,this::choose);add.setTextColor(MINT);
@@ -85,12 +94,15 @@ final class FxDialog {
         });
         text(page,"有線イヤホンかUSBオーディオIFのヘッドホン端子を使ってください。Bluetoothは大きく遅れます。IFに「ダイレクトモニター」があるときは切ると、加工後の音だけになります。",12,SUB,2);
         check("配信の解説マイクとしてこの音を送る",rig.live,v->{rig.live=v;rig.save();});
-        text(page,"配信では、これまで通りマイクをオンにすると送られます。USB入力のときは、弾いても伴奏の音量を下げません。この切り替えは次にマイクをオンにしたときから効きます。",12,SUB,2);
+        text(page,"配信では、これまで通りマイクをオンにすると送られます。上の切り替えは次にマイクをオンにしたときから効きます。",12,SUB,2);
+
+        played=check("この入力は楽器（弾いても伴奏を下げない）",rig.played(),v->{});
+        played.setOnCheckedChangeListener(null);played.setOnClickListener(v->rig.played(played.isChecked()));
 
         dialog.setContentView(root);
         dialog.getWindow().setLayout(-1,-1);
         dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        dialog.setOnDismissListener(d->{rig.release(key);rig.solo(-1);rig.stopStudy();rig.save();});
+        dialog.setOnDismissListener(d->{rig.release(key);rig.solo(-1);rig.stopStudy();if(rig.learning()!=null)rig.learned(null);rig.save();});
         rebuild();dialog.show();
         page.post(new Runnable(){public void run(){if(dialog.isShowing()){tick();page.postDelayed(this,100);}}});
     }
@@ -104,23 +116,57 @@ final class FxDialog {
         for(int i=0;i<12;i++)s.append(i<bars?'■':'□');
         return s+String.format(Locale.ROOT," %4.0f dB",Math.max(-80,d))+(v>=.99f?" 大きすぎ":"");
     }
+    /** Another input has its own list, so nothing on screen may point at the old one. */
+    private void switched(){
+        shown=rig.bound;other=null;if(editor!=null)editor.dismiss();rebuild();
+    }
+    private void explain(){
+        int show=rig.second?View.VISIBLE:View.GONE;places.setVisibility(show);((View)learn.getParent()).setVisibility(show);
+        FxCancel c=rig.cancelling();forget.setEnabled(c!=null);
+        places.setText(c!=null?String.format(Locale.ROOT,"テレビの音を約 %.0f dB 引いています。マイクかテレビを動かしたら覚え直してください。",c.reduction):
+            !rig.running?"入力が動くと使えます。":
+            !rig.paired?"この入力ではマイクを2本同時に使えません。有線イヤホンのマイクと内蔵マイク、内蔵マイク2個、IFのマイク2本のどれかで試してください。":
+            "使用中: "+rig.pairing+"。"+(rig.two()?"声のマイクの入力を選び、もう1本はテレビに向けます。":"声のマイクを口元に、もう1本をテレビ側に置きます。")+"話さずに下のボタンを押します。");
+    }
+    private void places(){
+        if(!rig.running || !rig.paired){toast(rig.running?"この入力ではマイクを2本使えません":"入力が動いてから押してください");return;}
+        if(rig.learning()!=null)return;
+        rig.learnPlaces();FxCancel.Study s=rig.learning();
+        page.post(new Runnable(){public void run(){
+            if(rig.learning()!=s || !dialog.isShowing())return;
+            if(s.progress()<1){places.setText("話さず、テレビの音だけを聞かせてください… "+Math.round(s.progress()*100)+"%");page.postDelayed(this,100);return;}
+            places.setText("計算しています…");
+            new Thread(()->{
+                FxCancel found=s.solve();
+                page.post(()->{if(rig.learning()!=s)return;rig.learned(found);held=found!=null;explain();if(found==null)places.setText(s.problem);});
+            },"V Capture places").start();
+        }});
+    }
     private void tick(){
+        if(shown!=rig.bound)switched();
+        if(mic!=(rig.running && rig.paired) || held!=(rig.cancelling()!=null)){mic=rig.running && rig.paired;held=rig.cancelling()!=null;if(rig.learning()==null)explain();}
         if(waiting && allowed())begin();
         String s;
         if(!allowed())s="マイクの許可が必要です。端末の設定からも許可できます。";
         else if(!rig.running)s=rig.status;
         else{
-            float effects=rig.engine.latencyMs();
+            float effects=rig.latencyMs();
             s=rig.inputName+" → "+rig.outputName+(rig.ioDelay<0?"":"\n弾いてから聞こえるまで 約 "+Math.round(rig.ioDelay+effects)+" ms"+(effects>3?"（うちエフェクト "+Math.round(effects)+" ms）":"")+(rig.dropouts>0?"　音切れ "+rig.dropouts:""));
             if(!rig.status.isEmpty())s+="\n"+rig.status;
         }
         if(!s.contentEquals(state.getText()))state.setText(s);
         state.setTextColor(rig.running && rig.status.isEmpty()?MINT:AMBER);
-        meter.setText("入力 "+level(rig.running?rig.engine.inputPeak:0)+"\n出力 "+level(rig.running?rig.engine.outputPeak:0));
+        meter.setText("入力 "+level(rig.running?rig.engine().inputPeak:0)+"\n出力 "+level(rig.running?rig.outputPeak():0));
     }
     private void refresh(){
         power.setText(rig.on?"エフェクト ON":"エフェクト OFF");mark(power,rig.on);
-        for(int i=0;i<3;i++){mark(inputs[i],rig.input==i);mark(channels[i],rig.channel==i);mark(outputs[i],rig.output==i);}
+        for(int i=0;i<3;i++){mark(channels[i],rig.channel==i || i==0 && rig.second && rig.channel==2);mark(inputs[i],rig.input==i);mark(outputs[i],rig.output==i);}
+        explain();
+        heading.setText("エフェクト（上から順）　"+rig.target());
+        channels[2].setVisibility(rig.second?View.GONE:View.VISIBLE);
+        both.setVisibility(rig.both()?View.VISIBLE:View.GONE);for(int i=0;i<2;i++)mark(sides[i],rig.current()==i);
+        ((View)channels[0].getParent()).setVisibility(rig.two()?View.VISIBLE:View.GONE);clean.setVisibility(rig.second || rig.two() || rig.input==FxRig.USB?View.GONE:View.VISIBLE);
+        played.setChecked(rig.played());
         compare.setText(other==null?"A/B 比較":"A/B 入れ替え");
         int n=rig.chain().slots.size();
         count.setText(n==0?"まだ何も入っていません。「おすすめ」から選ぶか、下のボタンで足してください。":n+" / "+FxChain.LIMIT+" 段。名前をタップすると調整できます。");
@@ -188,6 +234,13 @@ final class FxDialog {
         List<Runnable> sync=new ArrayList<>();
         for(int i=0;i<kind.params.length;i++){
             int n=i;FxChain.Param p=kind.params[i];
+            int lows=kind.params.length-2,highs=lows+1;
+            if(i==lows){
+                text(body,"効かせる周波数の範囲",15,MINT,14);text(body,"範囲の外の音はそのまま通ります。",12,SUB,0);
+                String[] name={"全体","低音","中音","高音"};float[][] at={{FxChain.LOWEST,FxChain.HIGHEST},{FxChain.LOWEST,250},{250,2000},{2000,FxChain.HIGHEST}};
+                LinearLayout quick=row(body);
+                for(int k=0;k<4;k++){float[] f=at[k];button(quick,name[k],0,()->{rig.chain(rig.chain().set(id,lows,f[0]).set(id,highs,f[1]));for(Runnable s:sync)s.run();});}
+            }
             if(p.unit.equals("sw")){
                 CheckBox c=new CheckBox(host);c.setText(p.name);c.setTextColor(TEXT);body.addView(c,-1,dp(44));
                 sync.add(()->{FxChain.Slot s=rig.chain().find(id);if(s!=null)c.setChecked(s.get(n)>=.5f);});
@@ -202,23 +255,43 @@ final class FxDialog {
                 public void onProgressChanged(SeekBar b,int at,boolean user){
                     if(!user)return;
                     double v=log?p.min*Math.exp(span*at/400):p.min+at*(double)p.step;
-                    rig.chain(rig.chain().set(id,n,(float)(Math.round(v*1000)/1000.)));show.run();
+                    FxChain next=rig.chain().set(id,n,(float)(Math.round(v*1000)/1000.));FxChain.Slot s=next.find(id);
+                    // The two ends push each other instead of crossing.
+                    boolean pushed=s!=null && n>=lows && s.high()<s.low()*1.25f;
+                    if(pushed)next=n==lows?next.set(id,highs,s.low()*1.25f):next.set(id,lows,s.high()/1.25f);
+                    rig.chain(next);if(pushed)for(Runnable r:sync)r.run();else show.run();
                 }
                 public void onStartTrackingTouch(SeekBar b){}
                 public void onStopTrackingTouch(SeekBar b){}
             });
         }
         if(kind.id.equals("room"))learn(body);
+        if(kind.id.equals("gate"))fit(body,id,sync);
         LinearLayout r=row(body);
         Button[] solo=new Button[1];
         solo[0]=button(r,"これだけ聞く",0,()->{rig.solo(rig.solo()==id?-1:id);mark(solo[0],rig.solo()==id);});
-        if(kind.params.length>0)button(r,"初期値に戻す",0,()->{rig.chain(rig.chain().reset(id));for(Runnable s:sync)s.run();});
+        button(r,"初期値に戻す",0,()->{rig.chain(rig.chain().reset(id));for(Runnable s:sync)s.run();});
         for(Runnable s:sync)s.run();
         AlertDialog d=new AlertDialog.Builder(host).setTitle(kind.name).setView(scroll).setPositiveButton("閉じる",null)
             .setNegativeButton("この段を外す",(x,y)->rig.chain(rig.chain().remove(id))).create();
-        d.setOnDismissListener(x->{rig.solo(-1);rig.stopStudy();rebuild();});
+        editor=d;d.setOnDismissListener(x->{editor=null;rig.solo(-1);rig.stopStudy();rebuild();});
         // Keep the sound changes audible and the list visible behind.
         d.show();if(d.getWindow()!=null)d.getWindow().setDimAmount(.25f);
+    }
+    /** Sets the gate just above the noise of the next three seconds. */
+    private void fit(LinearLayout body,int id,List<Runnable> sync){
+        TextView note=text(body,"黙ったまま押すと、テレビなど今の騒音で閉じる大きさに合わせます。",12,SUB,8);LinearLayout r=row(body);
+        button(r,"今の騒音に合わせる（3秒）",0,()->{
+            if(!rig.running){toast("入力が動いてから押してください");return;}
+            rig.study();
+            note.post(new Runnable(){public void run(){
+                FxEngine.RoomStudy s=rig.studying();if(s==null)return;
+                if(s.progress()<1){note.setText("話さずに待ってください… "+Math.round(s.progress()*100)+"%");note.postDelayed(this,100);return;}
+                rig.stopStudy();float at=s.threshold();
+                rig.chain(rig.chain().set(id,0,at));for(Runnable x:sync)x.run();
+                note.setText(at>-20?"騒音が大きく、声でも開きにくいかもしれません。マイクを口に近づけ、入力音量を下げてからもう一度押してください。":"合わせました。話して声が途切れるときは、スレッショルドを少し下げてください。");
+            }});
+        });
     }
     private void learn(LinearLayout body){
         TextView note=text(body,"",12,SUB,8);LinearLayout r=row(body);

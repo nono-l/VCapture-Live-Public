@@ -4,7 +4,7 @@ import java.util.*;
 
 /** An immutable effect list, applied from the top. The audio thread only ever sees a complete list. */
 final class FxChain {
-    static final int LIMIT=16;
+    static final int LIMIT=16,LOWEST=20,HIGHEST=20000;
     /** One adjustable value. A unit of "sw" is an on/off switch, "key" and "scale" are choices. */
     static final class Param {
         final String name,unit;final float min,max,step,initial;
@@ -13,6 +13,7 @@ final class FxChain {
         }
         float clamp(float v){return Float.isNaN(v)?initial:Math.max(min,Math.min(max,v));}
         String show(float v){
+            if(name.equals("下限") && v<=LOWEST || name.equals("上限") && v>=HIGHEST)return "なし";
             if(unit.equals("sw"))return v>=.5f?"オン":"オフ";
             if(unit.equals("key"))return KEYS[Math.round(v)];
             if(unit.equals("scale"))return SCALES[Math.round(v)];
@@ -26,7 +27,11 @@ final class FxChain {
     static final String[] KEYS={"C","C#","D","D#","E","F","F#","G","G#","A","A#","B"},SCALES={"半音","長調","短調"};
     static final class Kind {
         final String id,name,role;final Param[] params;
-        Kind(String id,String name,String role,Param... params){this.id=id;this.name=name;this.role=role;this.params=params;}
+        /** Every kind ends with the range it works on. Sound outside the range passes unchanged. */
+        Kind(String id,String name,String role,Param... own){
+            this.id=id;this.name=name;this.role=role;params=Arrays.copyOf(own,own.length+2);
+            params[own.length]=p("下限",LOWEST,16000,1,LOWEST,"Hz");params[own.length+1]=p("上限",40,HIGHEST,1,HIGHEST,"Hz");
+        }
         int index(String param){for(int i=0;i<params.length;i++)if(params[i].name.equals(param))return i;throw new IllegalArgumentException(id+"."+param);}
     }
     private static Param p(String name,double min,double max,double step,double initial,String unit){
@@ -34,12 +39,6 @@ final class FxChain {
     }
     private static final Param MIX=p("混ぜ",0,1,.01,1,"%"),HZ=p("周波数",40,16000,1,1000,"Hz");
     private static Param[] cut(double hz,double q){return new Param[]{p("周波数",20,16000,1,hz,"Hz"),p("鋭さ",.3,18,.1,q,""),p("スロープ",12,48,12,12,"dB/oct")};}
-    /** Placed last in kinds which can also work on one band. */
-    private static Param[] band(double hz,double q,Param... own){
-        Param[] all=Arrays.copyOf(own,own.length+3);
-        all[own.length]=p("この帯域だけにかける",0,1,1,0,"sw");all[own.length+1]=p("帯域の中心",40,16000,1,hz,"Hz");all[own.length+2]=p("帯域の鋭さ",.3,18,.1,q,"");
-        return all;
-    }
     static final Kind[] KINDS={
         new Kind("gain","ゲイン","音量を上げ下げする。何段でも置ける",p("音量",-24,24,.5,0,"dB")),
         new Kind("gate","ノイズゲート","一定より小さい音を閉じる",p("スレッショルド",-80,0,.5,-36,"dB"),p("アタック",.5,40,.5,2,"ms"),
@@ -61,16 +60,16 @@ final class FxChain {
         new Kind("notch","この付近を消す","ノッチ",cut(1000,6)),
         new Kind("bandpass","この帯だけ残す","バンドパス",HZ,p("鋭さ",.3,18,.1,1.4,"")),
         new Kind("peak","この帯を上げ下げ","ピーク",HZ,p("鋭さ",.3,18,.1,1.4,""),p("ゲイン",-18,18,.5,6,"dB")),
-        new Kind("reverb","リバーブ","残響を足す",band(1000,1.4,p("残響の量",0,1,.01,.44,"%"),p("長さ",.4,4,.1,1.2,"秒"),p("プリディレイ",0,80,1,18,"ms"),
-            p("明るさ",0,1,.01,.62,"%"),p("サイズ",0,1,.01,.4,"%"),p("ローカット",40,400,1,120,"Hz"),p("ハイカット",1500,16000,1,8500,"Hz"))),
-        new Kind("delay","ディレイ","やまびこを足す",band(1000,1.4,p("ディレイの量",0,1,.01,.39,"%"),p("タイム",20,1800,1,280,"ms"),p("フィードバック",0,1,.01,.32,"%"),
-            p("ローカット",40,400,1,90,"Hz"),p("ハイカット",800,16000,1,6500,"Hz"),p("ドライブ",0,1,.01,0,"%"),p("揺れの深さ",0,1,.01,.08,"%"),p("揺れの速さ",.1,8,.05,.65,"Hz "))),
-        new Kind("offset","音をずらす","繰り返しなしで後ろへずらす",band(1000,1.4,p("ずらした音の割合",0,1,.01,1,"%"),p("ずらす時間",5,1500,1,80,"ms"))),
-        new Kind("deess","ディエッサー","サ行や弦の擦れる音を潰す",band(6000,2.8,p("潰す量",0,1,.01,.78,"%"),p("始める大きさ",-60,0,.5,-24,"dB"),p("潰し方",1.5,20,.1,6,": 1"),
-            p("立ち上がり",.2,20,.1,1.5,"ms"),p("戻り",10,250,5,55,"ms"))),
-        new Kind("formant","フォルマント","母音の響きを付ける",band(1200,1.4,p("強さ",-18,18,.5,6,"dB"),p("F1",200,1200,1,700,"Hz"),p("F2",500,3200,1,1200,"Hz"),p("F3",1400,4500,1,2500,"Hz"),
-            p("F1 鋭さ",.4,8,.1,1.2,""),p("F2 鋭さ",.4,8,.1,1,""),p("F3 鋭さ",.4,8,.1,.9,""),p("声道の長さ",0,1,.01,.5,"%"),MIX)),
-        new Kind("pitch","ピッチシフト","音の高さを変える。混ぜるとハモリやオクターバーになる。約30ms遅れる",band(1000,1.4,p("半音",-12,12,1,0,"半音"),p("微調整",-50,50,1,0,"セント"),MIX)),
+        new Kind("reverb","リバーブ","残響を足す",p("残響の量",0,1,.01,.44,"%"),p("長さ",.4,4,.1,1.2,"秒"),p("プリディレイ",0,80,1,18,"ms"),
+            p("明るさ",0,1,.01,.62,"%"),p("サイズ",0,1,.01,.4,"%"),p("ローカット",40,400,1,120,"Hz"),p("ハイカット",1500,16000,1,8500,"Hz")),
+        new Kind("delay","ディレイ","やまびこを足す",p("ディレイの量",0,1,.01,.39,"%"),p("タイム",20,1800,1,280,"ms"),p("フィードバック",0,1,.01,.32,"%"),
+            p("ローカット",40,400,1,90,"Hz"),p("ハイカット",800,16000,1,6500,"Hz"),p("ドライブ",0,1,.01,0,"%"),p("揺れの深さ",0,1,.01,.08,"%"),p("揺れの速さ",.1,8,.05,.65,"Hz ")),
+        new Kind("offset","音をずらす","繰り返しなしで後ろへずらす",p("ずらした音の割合",0,1,.01,1,"%"),p("ずらす時間",5,1500,1,80,"ms")),
+        new Kind("deess","ディエッサー","サ行や弦の擦れる音を潰す",p("潰す量",0,1,.01,.78,"%"),p("始める大きさ",-60,0,.5,-24,"dB"),p("潰し方",1.5,20,.1,6,": 1"),
+            p("立ち上がり",.2,20,.1,1.5,"ms"),p("戻り",10,250,5,55,"ms")),
+        new Kind("formant","フォルマント","母音の響きを付ける",p("強さ",-18,18,.5,6,"dB"),p("F1",200,1200,1,700,"Hz"),p("F2",500,3200,1,1200,"Hz"),p("F3",1400,4500,1,2500,"Hz"),
+            p("F1 鋭さ",.4,8,.1,1.2,""),p("F2 鋭さ",.4,8,.1,1,""),p("F3 鋭さ",.4,8,.1,.9,""),p("声道の長さ",0,1,.01,.5,"%"),MIX),
+        new Kind("pitch","ピッチシフト","音の高さを変える。混ぜるとハモリやオクターバーになる。約30ms遅れる",p("半音",-12,12,1,0,"半音"),p("微調整",-50,50,1,0,"セント"),MIX),
         new Kind("autotune","キーに吸いつける","単音の高さをキーの音へ寄せる。約30ms遅れる",p("キー",0,11,1,0,"key"),p("スケール",0,2,1,1,"scale"),p("吸いつき",0,1,.01,.72,"%"),p("速さ",0,1,.01,.55,"%"),MIX)
     };
     static int kind(String id){for(int i=0;i<KINDS.length;i++)if(KINDS[i].id.equals(id))return i;return -1;}
@@ -80,23 +79,26 @@ final class FxChain {
         private Slot(int id,int kind,boolean on,float[] value){this.id=id;this.kind=kind;this.on=on;this.value=value;}
         Kind type(){return KINDS[kind];}
         float get(int i){return value[i];}
+        float low(){return value[value.length-2];}
+        float high(){return value[value.length-1];}
+        boolean everywhere(){return low()<=LOWEST && high()>=HIGHEST;}
+        private String range(){Param[] p=type().params;return low()<=LOWEST?p[p.length-1].show(high())+"より下":high()>=HIGHEST?p[p.length-2].show(low())+"より上":p[p.length-2].show(low())+"〜"+p[p.length-1].show(high());}
         float get(String name){return value[type().index(name)];}
         private Slot with(int i,float v){float[] n=value.clone();n[i]=type().params[i].clamp(v);return new Slot(id,kind,on,n);}
         /** The two values that say most about this step. */
         String summary(){
-            StringBuilder s=new StringBuilder();Param[] all=type().params;
-            int shown=type().id.equals("eq3")?0:Math.min(2,all.length);
-            if(shown==0 && all.length>0)return "低 "+all[1].show(value[1])+" ・ 中 "+all[4].show(value[4])+" ・ 高 "+all[6].show(value[6]);
+            StringBuilder s=new StringBuilder(everywhere()?"":"【"+range()+"だけ】");Param[] all=type().params;
+            int shown=Math.min(2,all.length-2);
+            if(type().id.equals("eq3"))return s+"低 "+all[1].show(value[1])+" ・ 中 "+all[4].show(value[4])+" ・ 高 "+all[6].show(value[6]);
             for(int i=0;i<shown;i++)s.append(i==0?"":" ・ ").append(all[i].name).append(' ').append(all[i].show(value[i]));
-            int last=all.length-3;
-            if(last>=0 && all[last].name.equals("この帯域だけにかける") && value[last]>=.5f)s.append(" ・ ").append(all[last+1].show(value[last+1])).append("付近");
             return s.toString();
         }
     }
     final List<Slot> slots;
-    private final int next;
-    static final FxChain EMPTY=new FxChain(Collections.emptyList(),1);
-    private FxChain(List<Slot> slots,int next){this.slots=Collections.unmodifiableList(slots);this.next=next;}
+    /** Numbers are never shared, so a screen for one input cannot change a step of another. */
+    private static final java.util.concurrent.atomic.AtomicInteger NEXT=new java.util.concurrent.atomic.AtomicInteger(1);
+    static final FxChain EMPTY=new FxChain(Collections.emptyList());
+    private FxChain(List<Slot> slots){this.slots=Collections.unmodifiableList(slots);}
     Slot find(int id){for(Slot s:slots)if(s.id==id)return s;return null;}
     private int at(int id){for(int i=0;i<slots.size();i++)if(slots.get(i).id==id)return i;return -1;}
     boolean full(){return slots.size()>=LIMIT;}
@@ -107,9 +109,9 @@ final class FxChain {
         float[] v=new float[KINDS[k].params.length];
         for(int i=0;i<v.length;i++)v[i]=KINDS[k].params[i].initial;
         for(int i=0;i<values.length;i+=2){int n=KINDS[k].index((String)values[i]);v[n]=KINDS[k].params[n].clamp(((Number)values[i+1]).floatValue());}
-        List<Slot> list=new ArrayList<>(slots);list.add(new Slot(next,k,true,v));return new FxChain(list,next+1);
+        List<Slot> list=new ArrayList<>(slots);list.add(new Slot(NEXT.getAndIncrement(),k,true,v));return new FxChain(list);
     }
-    private FxChain replace(int id,Slot s){List<Slot> list=new ArrayList<>(slots);int i=at(id);if(i<0)return this;list.set(i,s);return new FxChain(list,next);}
+    private FxChain replace(int id,Slot s){List<Slot> list=new ArrayList<>(slots);int i=at(id);if(i<0)return this;list.set(i,s);return new FxChain(list);}
     FxChain set(int id,int param,float value){Slot s=find(id);return s==null?this:replace(id,s.with(param,value));}
     FxChain reset(int id){
         Slot s=find(id);if(s==null)return this;
@@ -117,18 +119,18 @@ final class FxChain {
         return replace(id,s);
     }
     FxChain enable(int id,boolean on){Slot s=find(id);return s==null?this:replace(id,new Slot(id,s.kind,on,s.value));}
-    FxChain remove(int id){int i=at(id);if(i<0)return this;List<Slot> list=new ArrayList<>(slots);list.remove(i);return new FxChain(list,next);}
+    FxChain remove(int id){int i=at(id);if(i<0)return this;List<Slot> list=new ArrayList<>(slots);list.remove(i);return new FxChain(list);}
     FxChain move(int id,int by){
         int i=at(id),to=i+by;if(i<0 || to<0 || to>=slots.size())return this;
-        List<Slot> list=new ArrayList<>(slots);list.add(to,list.remove(i));return new FxChain(list,next);
+        List<Slot> list=new ArrayList<>(slots);list.add(to,list.remove(i));return new FxChain(list);
     }
     /** Listen to one step alone without changing what is saved. */
     FxChain solo(int id){
         if(find(id)==null)return this;
-        List<Slot> list=new ArrayList<>();for(Slot s:slots)list.add(new Slot(s.id,s.kind,s.id==id,s.value));return new FxChain(list,next);
+        List<Slot> list=new ArrayList<>();for(Slot s:slots)list.add(new Slot(s.id,s.kind,s.id==id,s.value));return new FxChain(list);
     }
     String encode(){
-        StringBuilder s=new StringBuilder("fx1");
+        StringBuilder s=new StringBuilder("fx2");
         for(Slot t:slots){
             s.append('|').append(t.type().id).append(',').append(t.on?1:0);
             for(float v:t.value)s.append(',').append(v);
@@ -138,7 +140,7 @@ final class FxChain {
     /** Unknown steps are skipped and values are limited, so an old or damaged save cannot make a loud chain. */
     static FxChain decode(String text){
         FxChain chain=EMPTY;
-        if(text==null || !text.startsWith("fx1"))return chain;
+        if(text==null || !text.startsWith("fx2"))return chain;
         for(String part:text.split("\\|")){
             String[] f=part.split(",");int k=kind(f[0]);
             if(k<0 || f.length<2 || chain.full())continue;
@@ -149,8 +151,8 @@ final class FxChain {
         return chain;
     }
 
-    static final String[] PRESETS={"ベース クリーン","ベース オクターバー","配信トーク","歌","通話","離席・待機","ホール","ラジオ"};
-    static final String[] PRESET_NOTES={"低音を残して粒をそろえる","1オクターブ下を足して太くする","ノイズを抑えて音量差をならす","語尾を残しつつ厚みを出す","声を前に、ファンを後ろへ","ゲートを強めて部屋の音を落とす","歌に広い残響を足す","帯域を絞った声"};
+    static final String[] PRESETS={"ベース クリーン","ベース オクターバー","配信トーク","歌","通話","離席・待機","ホール","ラジオ","テレビのある部屋で雑談"};
+    static final String[] PRESET_NOTES={"低音を残して粒をそろえる","1オクターブ下を足して太くする","ノイズを抑えて音量差をならす","語尾を残しつつ厚みを出す","声を前に、ファンを後ろへ","ゲートを強めて部屋の音を落とす","歌に広い残響を足す","帯域を絞った声","話していない間のテレビ音を閉じる。ノイズゲートを開いて騒音に合わせる"};
     static FxChain preset(int n){
         switch(n){
             case 0:return EMPTY.add("highpass","周波数",30).add("compressor","スレッショルド",-22,"レシオ",4,"アタック",20,"リリース",150,"ニー",10)
@@ -167,6 +169,9 @@ final class FxChain {
                 .add("compressor","スレッショルド",-20,"レシオ",5,"アタック",6,"リリース",120,"ニー",6,"メイクアップ",3).add("limiter","シーリング",-1,"ルックアヘッド",1,"リリース",50);
             case 5:return EMPTY.add("gate","スレッショルド",-28,"ホールド",20,"リリース",40,"フロア",.03).add("denoise","攻撃性",.65,"ゲート連動",1,"連動スレッショルド",-30).add("limiter","シーリング",-1,"ルックアヘッド",1,"リリース",40);
             case 6:return preset(3).add("reverb","残響の量",.42,"長さ",2,"サイズ",.8);
+            case 8:return EMPTY.add("highpass","周波数",110,"スロープ",24).add("gate","スレッショルド",-34,"アタック",3,"ホールド",180,"リリース",160,"フロア",.04)
+                .add("room","引く量",.6).add("eq3","低 周波数",180,"低 ゲイン",-2,"中 周波数",2500,"中 ゲイン",2)
+                .add("compressor","スレッショルド",-18,"レシオ",2.5,"アタック",10,"リリース",180).add("limiter","シーリング",-1.5);
             default:return EMPTY.add("highpass","周波数",250,"スロープ",24).add("lowpass","周波数",4500,"スロープ",24).add("compressor","スレッショルド",-23,"レシオ",8).add("limiter");
         }
     }
