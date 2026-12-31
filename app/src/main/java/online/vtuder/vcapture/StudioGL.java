@@ -19,22 +19,123 @@ final class StudioGL implements Closeable {
     private EGLSurface output,monitor;
     private Surface view;
     private final int w,h;
-    private int stage;
+    private int stage,privacyTexture,topMask;
+    private boolean covered;
+    private String cardMessage;
+    // Only the GL thread can access the quarantine. Never draw a fresh screen
+    // on either the encoder surface or its monitor until it ages out.
+    private FrameDelay queue;
+    private int[] slots;
+    private final int[] fbo=new int[1];
+    private int queued,epoch,fw,fh;
+    private ScreenPause owner;
+    private boolean buffering;
+    private final float[] plain=new float[16];
+    private void flush(){
+        if(slots!=null)glDeleteTextures(slots.length,slots,0);
+        if(fbo[0]!=0){glDeleteFramebuffers(1,fbo,0);fbo[0]=0;}
+        queued=0;slots=null;queue=null;owner=null;
+    }
+    private void quarantine(ScreenPause g,int fps)throws IOException{
+        buffering=false;queued=0;
+        if(g==null || !g.delayed() || g.hidden() || useStage){
+            if(owner!=null)flush();
+            return;
+        }
+        int e=g.epoch();
+        if(owner!=g || epoch!=e){
+            flush();owner=g;epoch=e;
+            queue=new FrameDelay(fps);
+            slots=new int[queue.slots];
+            double scale=Math.min(1,Math.sqrt((40.0*1024*1024)/(4.0*w*h*slots.length)));
+            fw=Math.max(1,(int)(w*scale));fh=Math.max(1,(int)(h*scale));
+            android.opengl.Matrix.setIdentityM(plain,0);
+            glGenFramebuffers(1,fbo,0);
+            verify("通知対策バッファ",fbo[0]!=0);
+        }
+        int i=queue.index();
+        if(slots[i]==0){
+            slots[i]=create(GL_TEXTURE_2D);
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA,fw,fh,0,GL_RGBA,GL_UNSIGNED_BYTE,null);
+            verify("通知対策メモリ",slots[i]!=0 && glGetError()==GL_NO_ERROR);
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER,fbo[0]);
+        try{
+            glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,slots[i],0);
+            verify("通知対策描画",glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE);
+            glViewport(0,0,fw,fh);
+            layer(external,GLES11Ext.GL_TEXTURE_EXTERNAL_OES,image,transform);
+            verify("通知対策描画",glGetError()==GL_NO_ERROR);
+        }finally{glBindFramebuffer(GL_FRAMEBUFFER,0);}
+        int ready=queue.push(SystemClock.elapsedRealtime());
+        if(ready>=0)queued=slots[ready];
+        buffering=queued==0;
+    }
+    private void privacy(ScreenPause guard){
+        topMask=guard==null?0:guard.mask;
+        covered=guard!=null && (guard.hidden() || buffering);
+        if(!covered)return;
+        String value=buffering && !guard.hidden()?"通知対策を準備中":guard.checking?ScreenPause.SHORT:guard.message;
+        if(!value.equals(cardMessage)){
+            Bitmap bmp=ScreenCard.make(w,h,value);
+            try{
+                if(privacyTexture==0)privacyTexture=create(GL_TEXTURE_2D);
+                glBindTexture(GL_TEXTURE_2D,privacyTexture);
+                GLUtils.texImage2D(GL_TEXTURE_2D,0,bmp,0);cardMessage=value;
+            }finally{bmp.recycle();}
+        }
+    }
     private int image,overlay,external,regular,stripHeight,stripY;
     private RemoteTools.Title shown;
     private int chatTexture,chatHeight,chatY;
     private RoomInbox.Display printed;
     private Bitmap printedGift;
+    private int printedNames=-1;
     private long refreshed;
+    private MemoCard memo;
+    private int memoTexture,memoY;
+    private void clearMemo(){
+        if(memo!=null){memo.close();memo=null;}
+        if(memoTexture!=0){glDeleteTextures(1,new int[]{memoTexture},0);memoTexture=0;}
+    }
+    private void refreshMemo(RoomInbox inbox,RoomInbox.Entry row,long ms){
+        if(memo!=null && memo.entry!=row)clearMemo();
+        if(row==null || !row.memo)return;
+        try{
+            boolean first=memo==null;
+            if(first)memo=new MemoCard(row,w,h);
+            if(!memo.scroll.advance(ms,covered)){
+                inbox.hide(row);clearMemo();return;
+            }
+            if(first || memo.scroll.newTile()){
+                memo.paint();
+                if(first)memoTexture=create(GL_TEXTURE_2D);
+                glBindTexture(GL_TEXTURE_2D,memoTexture);
+                if(first)GLUtils.texImage2D(GL_TEXTURE_2D,0,memo.tile,0);
+                else GLUtils.texSubImage2D(GL_TEXTURE_2D,0,0,0,memo.tile);
+            }
+            memo.scroll.texture(memo.uv);
+        }catch(RuntimeException ex){
+            inbox.hide(row);clearMemo();Trace.note("メモの描画を終了しました");
+        }
+    }
     private void refreshChat(Broadcast job,boolean titleChanged){
         long ms=System.nanoTime()/1000000L;
         RoomInbox.Display next=job.inbox.visible(ms);
+        refreshMemo(job.inbox,next.comment,ms);
+        if(next.comment!=null && next.comment.memo && memo==null)next=job.inbox.screen;
+        boolean top=stripHeight>0 && shown!=null?!shown.top:next.top;
+        int margin=Math.max(2,Math.min(w,h)/30);
+        if(memo!=null)memoY=top?h-memo.scroll.height-margin:margin;
         Bitmap art=next.gift==null?null:job.gifts.lookup(next.gift.image);
-        if(next==printed && art==printedGift && !titleChanged)return;
-        if(!titleChanged && printed!=null && (next.gift!=null || next.comment!=null) &&
+        int names=ListenerNames.revision();
+        boolean redraw=titleChanged || names!=printedNames;
+        if(next==printed && art==printedGift && !redraw)return;
+        if(!redraw && printed!=null && (next.gift!=null || next.comment!=null) &&
+            (next.comment==null || !next.comment.memo) && (printed.comment==null || !printed.comment.memo) &&
             (next.gift==null)==(printed.gift==null) && (next.comment==null)==(printed.comment==null) &&
             ms-refreshed<200)return;
-        printed=next;printedGift=art;refreshed=ms;chatHeight=0;
+        printed=next;printedGift=art;printedNames=names;refreshed=ms;chatHeight=0;
         if(next.gift==null && next.comment==null)return;
         Bitmap bitmap=null;
         try{
@@ -44,9 +145,8 @@ final class StudioGL implements Closeable {
             glBindTexture(GL_TEXTURE_2D,chatTexture);
             GLUtils.texImage2D(GL_TEXTURE_2D,0,bitmap,0);
             chatHeight=bitmap.getHeight();
-            boolean top=stripHeight>0 && shown!=null?!shown.top:next.top;
-            int margin=Math.max(2,Math.min(w,h)/30);
-            chatY=top?h-chatHeight-margin:margin;
+            int edge=margin+(memo==null?0:memo.scroll.height+margin/2);
+            chatY=top?h-chatHeight-edge:edge;
         }catch(RuntimeException e){Trace.note("コメント描画をスキップ");}
         finally{if(bitmap!=null)bitmap.recycle();}
     }
@@ -135,14 +235,56 @@ final class StudioGL implements Closeable {
         glUniformMatrix4fv(glGetUniformLocation(prog,"uv"),1,false,matrix,0);
         glEnableVertexAttribArray(0);glVertexAttribPointer(0,2,GL_FLOAT,false,0,quad);glDrawArrays(GL_TRIANGLE_STRIP,0,4);
     }
+    private int avatarTex,avatarVersion,aw,ah;
+    private RectF avatarRect;
+    private void updateAvatar(AvatarEngine model){
+        avatarRect=null;
+        if(model==null || !model.enabled || model.closed || model.rig==null || covered)return;
+        synchronized(model.frames){
+            Bitmap frame=model.frame;
+            if(frame==null)return;
+            if(avatarTex==0 || avatarVersion!=model.generation){
+                if(avatarTex==0)avatarTex=create(GL_TEXTURE_2D);
+                glBindTexture(GL_TEXTURE_2D,avatarTex);
+                if(aw==frame.getWidth() && ah==frame.getHeight())GLUtils.texSubImage2D(GL_TEXTURE_2D,0,0,0,frame);
+                else GLUtils.texImage2D(GL_TEXTURE_2D,0,frame,0);
+                aw=frame.getWidth();ah=frame.getHeight();avatarVersion=model.generation;
+            }
+        }
+        avatarRect=AvatarEngine.box(w,h,(float)aw/ah,model.x,model.y,model.size);
+    }
     private void draw(int width,int height){
         glClearColor(0,0,0,1);glClear(GL_COLOR_BUFFER_BIT);
         float scale=Math.min((float)width/w,(float)height/h);
         int dx=(width-Math.round(w*scale))/2,dy=(height-Math.round(h*scale))/2;
+        if(covered){
+            glViewport(dx,dy,Math.round(w*scale),Math.round(h*scale));
+            layer(regular,GL_TEXTURE_2D,privacyTexture,flip);return;
+        }
         glViewport(dx+Math.round(content[0]*scale),dy+Math.round(content[1]*scale),
             Math.round(content[2]*scale),Math.round(content[3]*scale));
-        if(useStage)layer(regular,GL_TEXTURE_2D,stage,flip);
+        if(queued!=0)layer(regular,GL_TEXTURE_2D,queued,plain);
+        else if(useStage)layer(regular,GL_TEXTURE_2D,stage,flip);
         else layer(external,GLES11Ext.GL_TEXTURE_EXTERNAL_OES,image,transform);
+        if(!useStage && topMask>0){
+            int bottom=dy+Math.round(content[1]*scale);
+            int size=Math.round(content[3]*scale);
+            int cut=bottom+size*(100-topMask)/100;
+            glEnable(GL_SCISSOR_TEST);glScissor(0,cut,width,Math.max(0,height-cut));
+            glClear(GL_COLOR_BUFFER_BIT);glDisable(GL_SCISSOR_TEST);
+        }
+        if(avatarRect!=null){
+            RectF rect=avatarRect;
+            glViewport(dx+Math.round(rect.left*scale),dy+Math.round((h-rect.bottom)*scale),
+                Math.round(rect.width()*scale),Math.round(rect.height()*scale));
+            glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+            layer(regular,GL_TEXTURE_2D,avatarTex,flip);glDisable(GL_BLEND);
+        }
+        if(memo!=null){
+            glViewport(dx,dy+Math.round(memoY*scale),Math.round(w*scale),Math.round(memo.scroll.height*scale));
+            glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+            layer(regular,GL_TEXTURE_2D,memoTexture,memo.uv);glDisable(GL_BLEND);
+        }
         if(chatHeight>0){
             glViewport(dx,dy+Math.round(chatY*scale),Math.round(w*scale),Math.round(chatHeight*scale));
             glEnable(GL_BLEND);glBlendFunc(GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
@@ -155,12 +297,13 @@ final class StudioGL implements Closeable {
     }
     private int revision;
     private long detailsAt;
-    void put(Bitmap frame){
+    void put(Bitmap frame){put(frame,true);}
+    void put(Bitmap frame,boolean recycle){
         revision++;
         if(stage==0)stage=create(GL_TEXTURE_2D);
         glBindTexture(GL_TEXTURE_2D,stage);
         GLUtils.texImage2D(GL_TEXTURE_2D,0,frame,0);
-        frame.recycle();seen=true;useStage=true;card=-1;
+        if(recycle)frame.recycle();seen=true;useStage=true;card=-1;
         content=new int[]{0,0,w,h};
     }
     void hold(int label){
@@ -188,6 +331,7 @@ final class StudioGL implements Closeable {
         layer(external,GLES11Ext.GL_TEXTURE_EXTERNAL_OES,image,transform);
     }
     void render(Broadcast job,long ns)throws IOException{
+        ScreenPause guard=job.tools.sharing;
         int before=revision;
         if(job.desk!=null)job.desk.render(this);
         else if(fresh.getAndSet(false)){revision++;texture.updateTexImage();texture.getTransformMatrix(transform);seen=true;}
@@ -206,11 +350,21 @@ final class StudioGL implements Closeable {
             }
         }
         if(!seen)return;
+        if(guard==null)guard=job.tools.sharing;
+        quarantine(guard,job.encoding.fps);
+        privacy(guard);
         RemoteTools.Title title=job.tools.title;
         boolean changed=shown!=title;
         if(changed)caption(title);
         refreshChat(job,changed);
-        draw(w,h);EGLExt.eglPresentationTimeANDROID(d,output,ns);verify("eglSwapBuffers",eglSwapBuffers(d,output));
+        updateAvatar(job.avatar);
+        draw(w,h);
+        if(!covered && guard!=null && guard.hidden()){
+            if(owner!=null)flush();
+            buffering=false;privacy(guard);draw(w,h);
+        }
+        EGLExt.eglPresentationTimeANDROID(d,output,ns);verify("eglSwapBuffers",eglSwapBuffers(d,output));
+        if(covered && guard!=null && !guard.checking && cardMessage.equals(guard.message))guard.submitted();
         if(job.desk!=null)job.desk.submitted();
         // The encoder already received its program frame. Only draw unapproved input
         // on the dedicated local dialog surface, never on the normal monitor.
@@ -230,6 +384,7 @@ final class StudioGL implements Closeable {
         }
     }
     public void close(){
+        clearMemo();
         if(input!=null)input.release();
         if(texture!=null)texture.release();
         if(d==null || d==EGL_NO_DISPLAY)return;

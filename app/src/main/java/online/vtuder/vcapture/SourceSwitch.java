@@ -2,7 +2,7 @@ package online.vtuder.vcapture;
 
 /** Only the latest selection can take the program output or report a failure. */
 final class SourceSwitch<T> {
-    static final int HOLD=0,VIDEO=1,SCREEN=2,STUDIO=3,IPHONE=4;
+    static final int HOLD=0,VIDEO=1,SCREEN=2,STUDIO=3,IPHONE=4,USB=5,ANDROID=6,GAME=7;
     static final class Pick<T> {
         final int kind;final T input;
         Pick(int k,T item){kind=k;input=item;}
@@ -10,7 +10,7 @@ final class SourceSwitch<T> {
     private volatile Pick<T> selected=new Pick<>(HOLD,null);
     private volatile Pick<T> ready;
     synchronized Pick<T> select(int kind,T input){
-        if(kind<HOLD || kind>IPHONE)throw new IllegalArgumentException();
+        if(kind<HOLD || kind>GAME)throw new IllegalArgumentException();
         ready=null;
         return selected=new Pick<>(kind,input);
     }

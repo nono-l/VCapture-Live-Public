@@ -1,0 +1,66 @@
+<!doctype html><html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>星つなぎ</title>
+<style>
+*{box-sizing:border-box;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+body{margin:0;background:radial-gradient(ellipse at top,#243053,#0b1128 67%);color:#eff6ff;font:600 14px system-ui;display:grid;min-height:100vh;place-items:center}
+main{width:min(92vw,440px);text-align:center;padding:14px 0}
+header{display:flex;align-items:center;justify-content:space-between;text-align:left}
+small{letter-spacing:3px;font-size:10px;color:#74dfdd}h1{font-size:26px;margin:0}
+#time{font:700 29px monospace;color:#ffda87}#best{text-align:right;color:#b7c6eb;margin:6px 0}
+#sky{margin:12px auto;width:min(100%,61vh);aspect-ratio:1/1.12;position:relative;border:1px solid #414f78;border-radius:20px;overflow:hidden;background:radial-gradient(circle at 20% 80%,#233456,#101731)}
+svg{position:absolute;inset:0;width:100%;height:100%}
+button{border:none;font:700 17px system-ui;cursor:pointer}
+.star{position:absolute;width:16%;aspect-ratio:1;transform:translate(-50%,-50%);background:#243657;color:white;border:1px solid #53688c;border-radius:50%;padding:0}
+.star.done{background:#6ae4d5;color:#152039}
+.star.next{background:#ffda87;box-shadow:0 0 24px #ffb24f8a;color:#151d36}
+#play{width:100%;background:#72e6d5;color:#172338;height:46px;border-radius:14px}
+#msg{color:#dce4ff;min-height:24px}
+</style></head><body><main>
+<header><div><small>STAR RELAY</small><h1>星つなぎ</h1></div><div id="time">0.00 s</div></header>
+<div id="best">記録を確認中…</div>
+<div id="sky"><svg viewBox="0 0 100 100" preserveAspectRatio="none"><g id="dots"></g><polyline id="path" fill="none" stroke="#72e6d5" stroke-width="1"/></svg></div>
+<p id="msg">1から9まで順番に星をタップ</p>
+<button id="play" disabled>スタート</button>
+<script>
+const el=id=>document.getElementById(id), q=new URLSearchParams(location.search);
+const endpoint=window.vcGameDB?'/wp-admin/admin-ajax.php':q.get('ajax');
+async function request(action,value){
+ if(!endpoint){if(value)localStorage.setItem('relay-best',value);return localStorage.getItem('relay-best')}
+ const u=new URL(endpoint,location.href);if(u.origin!==location.origin)throw Error();
+ const body=new URLSearchParams({action,key:'best',value:value||'',token:q.get('token')||''});
+ const response=await fetch(u,{method:'POST',body});const result=await response.json();
+ if(!result.success)throw Error();return result.data;
+}
+const seconds=v=>(v/1000).toFixed(2)+' s';
+const play=el('play'),sky=el('sky'),msg=el('msg');
+for(let i=0;i<110;i++)el('dots').innerHTML+='<circle cx="'+100*Math.random()+'" cy="'+100*Math.random()+'" r="'+(.08+Math.random()*.23)+'" fill="#95aadb"/>';
+let index=0,start=0,best=0,points=[];
+function record(){el('best').textContent='自己ベスト　'+(best?seconds(best):'未記録')}
+function board(run){
+ sky.querySelectorAll('button').forEach(b=>b.remove());points=[];el('path').setAttribute('points','');
+ let slots=[0,1,2,3,4,5,6,7,8];
+ for(let i=1;i<=9;i++){
+   const cell=slots.splice(run?Math.floor(Math.random()*slots.length):0,1)[0];
+   const x=18+32*(cell%3)+Math.random()*9-4,y=18+32*Math.floor(cell/3)+Math.random()*10-5;
+   const b=document.createElement('button');b.textContent=i;b.dataset.star=i;b.className='star'+(run&&i===1?' next':'');
+   b.style.left=x+'%';b.style.top=y+'%';sky.append(b);
+   b.onclick=async()=>{
+    if(i!==index)return;
+    b.className='star done';b.textContent='★';points.push(x+','+y);el('path').setAttribute('points',points.join(' '));
+    if(i<9){index++;sky.querySelector('[data-star="'+index+'"]').classList.add('next');return}
+    index=0;const t=Math.max(1,Math.round(performance.now()-start));el('time').textContent=seconds(t);
+    msg.textContent='クリア！';
+    if(!best||t<best){
+      play.disabled=true;
+      try{await request('star_save',t);best=t;record();msg.textContent='自己ベストを保存しました'}
+      catch{msg.textContent='クリア！ 記録を保存できませんでした'}
+    }
+    play.disabled=false;play.textContent='もう一度';
+   }
+ }
+}
+function tick(){if(!index)return;el('time').textContent=seconds(performance.now()-start);requestAnimationFrame(tick)}
+play.onclick=()=>{play.disabled=true;board(true);start=performance.now();index=1;msg.textContent='光っている星をタップ';play.textContent='プレイ中';tick()};
+board(false);request('star_load').then(n=>{best=Number(n)||0;record()}).catch(()=>{el('best').textContent='記録を読み込めません'}).finally(()=>play.disabled=false);
+</script></main></body></html>

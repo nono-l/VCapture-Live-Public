@@ -10,7 +10,7 @@ import org.json.*;
 final class EventLog {
     private static final Set<String> GIFT=new HashSet<>(Arrays.asList("g","gift_id","n","num","point","price","gift_price","unit_price"));
     private static final Set<String> SAFE=new HashSet<>(Arrays.asList(
-        "t","ac","cm","u","g","n","at","av","id","user_id","name","user_name","nickname","avatar_id","avatar_url",
+        "t","tt","m","me","c","ac","cm","u","g","n","at","av","id","user_id","name","user_name","nickname","avatar_id","avatar_url",
         "room_id","room_name","room_url_key","live_id","live_status","message","comment","text","title","body","url","image",
         "gift","gift_info","gift_id","gift_name","gift_image","gift_price","gift_count","gift_type","unit_price","price","point",
         "num","count","free","type","event","event_id","event_type","event_name","notification","notification_type","notice",
@@ -92,13 +92,20 @@ final class EventLog {
                 zip.write(row.getBytes(StandardCharsets.UTF_8));zip.write(10);
             }
             zip.closeEntry();
-            JSONObject summary=new JSONObject().put("format","VCapture-events-1").put("app","0.8.15")
+            JSONObject summary=new JSONObject().put("format","VCapture-events-1").put("app","0.8.34")
                 .put("received",snapshot.received).put("retained",snapshot.all.size()).put("evicted",snapshot.received-snapshot.all.size())
                 .put("filter",filter).put("exported",chosen.size()).put("counts",counts);
+            if(counts.has("100")){
+                JSONArray api=new JSONArray();
+                for(RoomEvents.Api a:snapshot.calls)
+                    api.put(new JSONObject().put("elapsed_ms",a.ms).put("api",a.label));
+                summary.put("web_requests",api).put("web_total",snapshot.observed);
+            }
             zip.putNextEntry(new ZipEntry("summary.json"));zip.write(summary.toString(2).getBytes(StandardCharsets.UTF_8));zip.closeEntry();
             zip.putNextEntry(new ZipEntry("README.txt"));
             zip.write(("V Capture Live　解析用ログ（共有用）\n"+
-                "events.jsonl は古い順。seq は受信順、elapsed_ms は最初の受信からの経過時間、t はイベント種別です。\n"+
+                "events.jsonl は古い順。seq は受信順、elapsed_ms は最初の記録からの経過時間、t はイベント種別です。\n"+
+                "t=100を含むとき、summary.json の web_requests はアプリ内公式画面で観測した API 要求の種類と同じ基準の経過時間です。最新1024件、web_total は総数。other は分類外。通信の成功や入室は示しません。\n"+
                 "missing は t なし、other は数値以外か範囲外、invalid は解析不可です。\n"+
                 "fields は項目構造です。文字列、数値、真偽値は型に置換し、ギフトの一部数値は残します。#番号はこのZIP内で同じ項目名に対応します。#more は上限超過、truncated は構造の一部省略です。\n"+
                 "summary.json に保存範囲と種類別の件数があります。evicted は上限で消えた件数です。\n").getBytes(StandardCharsets.UTF_8));

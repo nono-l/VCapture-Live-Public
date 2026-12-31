@@ -19,7 +19,7 @@ final class ShowroomPortal {
     private Dialog dialog;
     private WebView browser;
     private LinearLayout content;
-    private Button send,key,select,undo,front,poll,wide;
+    private Button send,key,select,undo,front,poll,liveFront,wide;
     private PortalDesk desk;
     private PortalLayout layout;
     private Button findRoom;
@@ -39,7 +39,7 @@ final class ShowroomPortal {
         }else if(reviewRoom!=null)reviewRoom.onReceiveValue(value);
     }
     private TextView info;
-    private Broadcast job;
+    private volatile Broadcast job;
     private Runnable launch;
     private boolean pressed,broken;
     private String note="";
@@ -59,6 +59,7 @@ final class ShowroomPortal {
         Button b=new Button(host);b.setAllCaps(false);b.setMinWidth(0);b.setMinimumWidth(0);
         b.setText(label);b.setTextSize(13);b.setTextColor(Color.WHITE);
         b.setBackgroundColor(PANEL);b.setPadding(dp(2),0,dp(2),0);b.setOnClickListener(click);
+        PressHelp.bind(host,b,label);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,weight);lp.setMargins(1,1,1,1);bar.addView(b,lp);return b;
     }
     @SuppressWarnings("deprecation")
@@ -76,12 +77,13 @@ final class ShowroomPortal {
         key=add(top,"OBS登録",1.2f,v->register());
         add(top,"しまう",1,v->minimize()).setTextColor(MINT);
         LinearLayout tools=new LinearLayout(host);content.addView(tools,-1,dp(41));
-        select=add(tools,"長押し整理",1.23f,null);select.setTextColor(MINT);
-        undo=add(tools,"戻す 0/8",1.1f,null);
-        front=add(tools,"OBS前面",1,null);
+        select=add(tools,"長押し整理",1.14f,null);select.setTextColor(MINT);
+        undo=add(tools,"戻す 0/8",1f,null);
+        front=add(tools,"OBS前面",.94f,null);
         poll=add(tools,"アンケート\n前面",1.28f,null);
-        wide=add(tools,"PC全体",1,null);
-        for(Button tool:new Button[]{select,undo,front,poll,wide}){
+        liveFront=add(tools,"配信ボタン\n前面",1.28f,null);
+        wide=add(tools,"PC全体",.88f,null);
+        for(Button tool:new Button[]{select,undo,front,poll,liveFront,wide}){
             tool.setMaxLines(2);tool.setIncludeFontPadding(false);
             tool.setAutoSizeTextTypeUniformWithConfiguration(10,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
         }
@@ -90,6 +92,7 @@ final class ShowroomPortal {
         LinearLayout bar=new LinearLayout(host);content.addView(bar,-1,dp(46));
         findRoom=add(bar,"ルーム取得",.52f,null);
         send=add(bar,"",1.25f,v->sendOrStop());
+        PressHelp.bind(host,send,()->layout!=null && layout.armed()?"長押し整理":running()?"配信停止":launch==null?"しまう":vault.saved()?"配信開始":"OBS登録");
         dialog.setOnCancelListener(d->minimize());
         createBrowser();
     }
@@ -99,7 +102,7 @@ final class ShowroomPortal {
         browser.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         desk=new PortalDesk(host,browser);
         content.addView(desk,3,new LinearLayout.LayoutParams(-1,0,1));
-        layout=new PortalLayout(host,desk,browser,info,select,undo,front,poll,wide,this::paint);
+        layout=new PortalLayout(host,desk,browser,info,select,undo,front,poll,liveFront,wide,this::paint);
         rooms=new PortalRoom(host,browser,findRoom,this::foundRoom,room->{
             if(fillRoom!=null && dialog!=null && dialog.isShowing() && dialog.getWindow().getDecorView().hasWindowFocus()
                 && (layout==null || !layout.armed()))foundRoom(room);
@@ -128,6 +131,12 @@ final class ShowroomPortal {
             public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
                 if(r.isForMainFrame() && !ShowroomPolicy.page(r.getUrl().toString()))
                     return new WebResourceResponse("text/plain","UTF-8",403,"Blocked",null,new ByteArrayInputStream(new byte[0]));
+                Broadcast b=job;
+                if(b!=null && b.linked && !b.done && !r.isForMainFrame()){
+                    android.net.Uri u=r.getUrl();
+                    if("https".equals(u.getScheme()) && "www.showroom-live.com".equalsIgnoreCase(u.getHost()))
+                        b.inbox.webRequest(u.getEncodedPath());
+                }
                 return null;
             }
             public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){

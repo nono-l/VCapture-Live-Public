@@ -20,6 +20,9 @@ final class StudioHubs {
         prefs=owner.getSharedPreferences("official-samples",Context.MODE_PRIVATE);
         sources=new SampleHub(prefs.getString("hubs","{}"));
     }
+    @JavascriptInterface public String beginList(){return destroyed?"":sources.begin();}
+    @JavascriptInterface public String progress(String key){return sources.status(key);}
+    @JavascriptInterface public void cancelList(String key){sources.cancel(key);}
     @JavascriptInterface public String config(){return sources.config("");}
     @JavascriptInterface public String update(String op,String value){
         String error=sources.change(op,value);
@@ -51,7 +54,7 @@ final class StudioHubs {
         });
     }
     @JavascriptInterface public void finished(){sources.revoke();}
-    void close(){destroyed=true;sources.revoke();}
+    void close(){destroyed=true;sources.close();}
     WebResourceResponse response(WebResourceRequest request){
         Uri u=request.getUrl();String path=u.getEncodedPath();
         if(path==null || !path.startsWith(SampleHub.PREFIX) || !request.getMethod().equals("GET") ||
@@ -61,8 +64,9 @@ final class StudioHubs {
         headers.put("Cache-Control","no-store");headers.put("X-Content-Type-Options","nosniff");
         String id=path.substring(SampleHub.PREFIX.length());
         try{
-            if(id.isEmpty() && "api=samples".equals(u.getEncodedQuery())){
-                byte[] data=sources.list();
+            String query=u.getEncodedQuery();
+            if(id.isEmpty() && query!=null && query.matches("api=samples&request=[a-f0-9-]{36}")){
+                byte[] data=sources.list(query.substring("api=samples&request=".length()));
                 return new WebResourceResponse("application/json","UTF-8",200,"OK",headers,new ByteArrayInputStream(data));
             }
             if(u.getEncodedQuery()==null && id.matches("[a-f0-9-]{36}[.]zip")){

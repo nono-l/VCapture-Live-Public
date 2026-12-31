@@ -98,25 +98,57 @@ final class AudioDesk implements Show.Audio,Closeable {
             public void close(){release(input);}
         };
     }
+    BgmPlayer bgm;
+    private final short[] backing=new short[2048];
     SwitchDesk switcher;
-    boolean openTrack(Context ctx,Uri uri)throws Exception{
+    RemoteTools privacy;
+    boolean openTrack(Context ctx,Uri uri)throws Exception{return openTrack(ctx,uri,false);}
+    boolean openMusic(Context ctx,Uri uri)throws Exception{return openTrack(ctx,uri,true);}
+    int musicBlock(short[] out)throws Exception{
+        int frames=decode(1024);
+        System.arraycopy(bed,0,out,0,frames*2);
+        return frames;
+    }
+    private boolean openTrack(Context ctx,Uri uri,boolean music)throws Exception{
         {
-            Trace.note("動画の音声トラック読込 MediaExtractor");file=new MediaExtractor();file.setDataSource(ctx,uri,null);
+            if(!music)Trace.note("動画の音声トラック読込 MediaExtractor");file=new MediaExtractor();file.setDataSource(ctx,uri,null);
             for(int i=0;i<file.getTrackCount();i++){
                 MediaFormat f=file.getTrackFormat(i);String mime=f.getString(MediaFormat.KEY_MIME);
                 if(mime==null || !mime.startsWith("audio/"))continue;
                 rate=f.getInteger(MediaFormat.KEY_SAMPLE_RATE);channels=f.getInteger(MediaFormat.KEY_CHANNEL_COUNT);
-                Trace.note("音声デコーダー "+rate+" Hz / "+channels+" ch");
-                if((rate!=48000 && rate!=44100) || channels<1 || channels>2)
+                if(!music)Trace.note("音声デコーダー "+rate+" Hz / "+channels+" ch");
+                if((music?(rate<8000 || rate>96000):(rate!=48000 && rate!=44100)) || channels<1 || channels>2)
                     throw new Problem("音声は 44.1 / 48 kHz、モノラルかステレオのファイルを選んでください");
                 file.selectTrack(i);dec=MediaCodec.createDecoderByType(mime);
                 dec.configure(f,null,null,0);dec.start();break;
             }
         }
-        if(file!=null && dec==null)Trace.note("動画に音声トラックなし");
+        if(!music && file!=null && dec==null)Trace.note("動画に音声トラックなし");
         return dec!=null;
     }
     short[] sourcePcm(int n)throws Exception{decode(n);return bed;}
+    private long audioDeadline;
+    void openUsb(AudioDeviceInfo device)throws Exception{
+        usbDevice=device;
+        source=record(false,device,null);
+        begin(source);
+        audioDeadline=System.nanoTime()+1800000000L;
+    }
+    void usbPcm(short[] out,int n)throws Exception{
+        long now=System.nanoTime();
+        AudioDeviceInfo route=source.getRoutedDevice();
+        if(now>=usbCheck){
+            usbCheck=now+250000000L;
+            AudioRecordingConfiguration cfg=source.getActiveRecordingConfiguration();
+            if(cfg!=null && cfg.isClientSilenced() && now>audioDeadline)throw new Problem("USB音声の競合");
+        }
+        if(route==null || route.getId()!=usbDevice.getId()){
+            Arrays.fill(out,(short)0);
+            if(now>audioDeadline)throw new Problem("USB音声の経路がありません");
+            return;
+        }
+        read(source,out,n,usbDevice);
+    }
     void openScreen(MediaProjection token)throws Exception{
         source=record(false,null,token);begin(source);
     }
@@ -157,14 +189,14 @@ final class AudioDesk implements Show.Audio,Closeable {
             if(active==null || active.getId()!=expected.getId())Arrays.fill(dst,(short)0);
         }
     }
-    private void decode(int frames)throws Exception{
+    private int decode(int frames)throws Exception{
         int pos=0;
         long stop=System.nanoTime()+2000000000L;
         while(pos<frames){
             if(decoded!=null && decoded.remaining()>=channels){
                 short v=decoded.get();bed[pos*2]=v;bed[pos*2+1]=channels==1?v:decoded.get();pos++;continue;
             }
-            if(ended){Arrays.fill(bed,pos*2,frames*2,(short)0);return;}
+            if(ended){Arrays.fill(bed,pos*2,frames*2,(short)0);return pos;}
             if(System.nanoTime()>stop || Thread.currentThread().isInterrupted())throw new Problem("音声の読み込みが停止しました");
             if(!eos){
                 int id=dec.dequeueInputBuffer(0);
@@ -190,6 +222,7 @@ final class AudioDesk implements Show.Audio,Closeable {
                 dec.releaseOutputBuffer(id,false);
             }
         }
+        return pos;
     }
     public void rewind(){
         if(dec!=null){file.seekTo(0,MediaExtractor.SEEK_TO_PREVIOUS_SYNC);dec.flush();eos=false;ended=false;decoded=null;}
@@ -202,7 +235,8 @@ final class AudioDesk implements Show.Audio,Closeable {
     }
     public void feed(int frames)throws Exception{
         if(!started){begin(source);mix.mic.attach(this::openMic);started=true;}
-        if(switcher!=null)switcher.read(bed,frames*2);
+        int channel=-1;
+        if(switcher!=null)channel=switcher.read(bed,frames*2,bgm!=null && bgm.active());
         else if(studio!=null)studio.read(bed,frames*2);
         else if(dec!=null)decode(frames);
         else try{
@@ -223,9 +257,11 @@ final class AudioDesk implements Show.Audio,Closeable {
             if(usbGrace==0 || System.nanoTime()>usbGrace)throw lost;
             Arrays.fill(bed,(short)0);
         }
+        ScreenPause guard=privacy==null?null:privacy.sharing;
+        if(guard!=null)guard.audio(bed,frames*2,rate);
         mix.mic.pull(voice,frames);
-        int peak=0;for(int i=0;i<frames*2;i++)peak=Math.max(peak,Math.abs((int)bed[i]));mix.inputPeak=peak;
-        mix.mix(bed,voice,frames,rate);
+        boolean withMusic=bgm!=null && bgm.read(backing,frames,channel);
+        mix.mix(bed,voice,frames,rate,channel,withMusic?backing:null);
         pcm.clear();pcm.asShortBuffer().put(bed,0,frames*2);
         int n=Math.min(4096-pending.size(),frames*4);pending.write(block,0,n);
         if(pending.size()==4096){queue(pending.toByteArray(),4096,false);pending.reset();}

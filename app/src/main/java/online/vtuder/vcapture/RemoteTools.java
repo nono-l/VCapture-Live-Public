@@ -18,6 +18,7 @@ final class RemoteTools {
     private final SwitchMic change;
     private final BooleanSupplier usable;
     volatile boolean pass;
+    volatile ScreenPause sharing;
     volatile Title title;
     private int edition;
     RemoteTools(Executor main,Commentary mix,SwitchMic change,BooleanSupplier usable){
@@ -30,13 +31,23 @@ final class RemoteTools {
             model.put("mic",mic.state().name()).put("micRev",mic.revision()).put("voice",mix.voice)
                  .put("allowMic",allowed).put("canTitle",!pass).put("titleRev",edition)
                  .put("caption",pass||title==null?"":title.text).put("upper",title!=null&&title.top).put("large",title!=null&&title.large);
-            return edition+"-"+mic.revision()+"-"+mix.voice+"-"+allowed+"-"+pass;
+            ScreenPause p=sharing;
+            String id=p==null?"":p.id;
+            boolean covered=p!=null && p.hidden();
+            boolean sent=p!=null && p.confirmed();
+            model.put("screen",id).put("covered",covered).put("shielded",sent);
+            return edition+"-"+mic.revision()+"-"+mix.voice+"-"+allowed+"-"+pass+"-"+id+"-"+covered+"-"+sent;
         }
     }
     String edit(String op,Map<String,String> h,BooleanSupplier connected,BooleanSupplier allowed){
         long expiry=System.nanoTime()+2000000000L;
         FutureTask<String> request=new FutureTask<>(()->{
             if(!connected.getAsBoolean() || !usable.getAsBoolean() || System.nanoTime()>expiry)return "stale";
+            if(op.equals("screen-hide")){
+                ScreenPause p=sharing;
+                if(p==null || !p.id.equals(h.get("x-item")))return "stale";
+                p.hide();return "ok";
+            }
             if(op.equals("mic-on") || op.equals("mic-off")){
                 boolean on=op.equals("mic-on");
                 if(on && !allowed.getAsBoolean())return "locked";

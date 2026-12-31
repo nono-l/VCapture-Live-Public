@@ -87,7 +87,7 @@ public class RoomTest {
             RoomStream first=(RoomStream)worker.get(box);
             RoomEventsTest.exercise(box,first);first.message("MSG\tz\t{\"t\":73}","z");eq(box.monitor.snapshot().all.size(),1);
             box.receive(first,new Entry("viewer","hello",0));eq(box.hasItems(),true);
-            eq(box.trial("456"),true);eq(box.hasItems(),false);
+            eq(box.trial("456"),true);eq(box.hasItems(),false);eq(box.list(false,4).size(),0);
             first.message("MSG\tz\t{\"t\":72}","z");eq(box.monitor.snapshot().all.size(),0);
             box.receive(first,new Entry("old","late",0));eq(box.hasItems(),false);
             RoomStream next=(RoomStream)worker.get(box);

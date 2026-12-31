@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="online.vtuder.vcapture.live" android:versionCode="28" android:versionName="0.8.15">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools" package="online.vtuder.vcapture.live" android:versionCode="47" android:versionName="0.8.34">
   <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="35"/>
   <uses-feature android:name="android.hardware.usb.host" android:required="false"/>
   <uses-feature android:name="android.hardware.camera" android:required="false"/>
@@ -17,11 +17,31 @@
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE"/>
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+  <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY"/>
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
   <application android:allowBackup="false" android:icon="@drawable/logo" android:label="V Capture Live" android:theme="@android:style/Theme.Material.NoActionBar" android:extractNativeLibs="true">
+    <activity android:name="online.vtuder.vcapture.QuietActivity" android:exported="true" android:permission="android.permission.MANAGE_NOTIFICATIONS">
+      <intent-filter>
+        <action android:name="android.app.action.AUTOMATIC_ZEN_RULE"/>
+        <category android:name="android.intent.category.DEFAULT"/>
+      </intent-filter>
+    </activity>
+    <activity android:name="online.vtuder.vcapture.CastSendActivity" android:exported="false" android:launchMode="singleTop" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode"/>
+    <activity android:name="online.vtuder.vcapture.MirrorActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode"/>
     <activity android:name="online.vtuder.vcapture.StudioActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize"/>
     <activity android:name="online.vtuder.vcapture.StudioUpdateActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode"/>
-    <service android:name="online.vtuder.vcapture.SwitchService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="dataSync|microphone|mediaProjection"/>
+    <service android:name="online.vtuder.vcapture.CastTile" android:exported="true" android:label="V キャスト" android:icon="@drawable/cast_tile" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+      <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE"/></intent-filter>
+    </service>
+    <service android:name="online.vtuder.vcapture.ArrivalWatch" android:exported="false" android:label="V Capture 通知到着の検知" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter><action android:name="android.service.notification.NotificationListenerService"/></intent-filter>
+    </service>
+    <service android:name="online.vtuder.vcapture.PanelWatch" android:exported="true" android:label="V Capture 通知パネルの検知" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/panel_watch"/>
+    </service>
+    <service android:name="online.vtuder.vcapture.SwitchService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="dataSync|microphone|mediaProjection|connectedDevice"/>
     <service android:name="online.vtuder.vcapture.ProjectionService" android:exported="false" android:stopWithTask="true" android:foregroundServiceType="mediaProjection|microphone"/>
     <activity android:name="online.vtuder.vcapture.LiveActivity" android:exported="false" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize" android:launchMode="singleTop" />
     <activity android:name="online.vtuder.vcapture.MainActivity" android:exported="true" android:configChanges="orientation|screenSize|smallestScreenSize|keyboardHidden|uiMode" android:windowSoftInputMode="adjustResize">

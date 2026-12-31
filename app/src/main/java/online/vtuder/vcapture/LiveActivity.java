@@ -21,8 +21,16 @@ import static online.vtuder.vcapture.Broadcast.*;
 public final class LiveActivity extends Activity implements Input.Listener {
     private static final int BG=0xff101216,PANEL=0xff21262f,TEXT=0xfff6f6f6,SUB=0xffb2bdca,RED=0xffff674d,MINT=0xff7beace;
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private final String[] modes={"動画ファイル","Android画面","USB入力"};
-    private final Button[] tabs=new Button[3];
+    private final String[] modes={"動画","画面共有","USB入力","","","iPhone","Android受信"};
+    private static boolean cast(int n){return n==CAST || n==ANDROID_CAST;}
+    private String phoneName(){return mode==ANDROID_CAST?"Android":"iPhone";}
+    private int phoneSource(){return mode==ANDROID_CAST?SourceSwitch.ANDROID:SourceSwitch.IPHONE;}
+    private final int[] sources={FILE,SCREEN,USB,CAST,ANDROID_CAST};
+    private MirrorDialog pairing;
+    private Button reconnect,privacy,cover;
+    private boolean offerCast;
+    private CheckBox portrait;
+    private final Button[] tabs=new Button[modes.length];
     private int mode;
     private Encoding encoding;
     private CheckBox showroom,probe,saver,adaptive;
@@ -82,6 +90,25 @@ public final class LiveActivity extends Activity implements Input.Listener {
         }
     }
     private TextureView texture;
+    private CastPreview castView;
+    private int restoreScroll;
+    private void sizePreview(int size){
+        if(size!=CastPreview.SMALL)restoreScroll=scroll.getScrollY();
+        int side=size==CastPreview.SMALL?dp(16):0;
+        page.setPadding(side,dp(16),side,dp(44));
+        fitPreview();
+    }
+    private void fitPreview(){
+        int height=castView.expanded()?Math.max(1,scroll.getHeight()-scroll.getPaddingTop()-scroll.getPaddingBottom()):dp(185);
+        ViewGroup.LayoutParams lp=castView.getLayoutParams();
+        if(lp.height!=height){lp.height=height;castView.setLayoutParams(lp);}
+        castView.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener(){
+            public void onGlobalLayout(){
+                castView.getViewTreeObserver().removeOnGlobalLayoutListener(this);
+                scroll.scrollTo(0,castView.expanded()?castView.getTop():restoreScroll);
+            }
+        });
+    }
     private Surface screen;
     private Input usb;
     private boolean connected,visible,asking,notificationsAsked;
@@ -89,6 +116,11 @@ public final class LiveActivity extends Activity implements Input.Listener {
     private String fileName="";
     private RemoteTools.Title caption;
     private Broadcast job;
+    private FloatingMixer mixer;
+    private BgmSettings bgmSettings;
+    private Button bgmButton;
+    private SeekBar bgmVolume;
+    private LinearLayout bgmLine;
     private MediaPlayer local;
     private int lastRound=-1;
     private int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
@@ -105,7 +137,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
     }
     private Button btn(String s,View.OnClickListener on){
         Button b=new Button(this);b.setText(s);b.setAllCaps(false);b.setTextColor(TEXT);b.setTextSize(13);b.setBackground(bg(PANEL));
-        b.setPadding(dp(3),0,dp(3),0);b.setMinWidth(0);b.setMinimumWidth(0);b.setTypeface(Typeface.DEFAULT_BOLD);b.setOnClickListener(on);return b;
+        b.setPadding(dp(3),0,dp(3),0);b.setMinWidth(0);b.setMinimumWidth(0);b.setTypeface(Typeface.DEFAULT_BOLD);b.setOnClickListener(on);PressHelp.bind(this,b,s);return b;
     }
     private EditText field(LinearLayout g,String hint,boolean hidden){
         EditText e=new EditText(this);e.setHint(hint);e.setTextSize(14);e.setTextColor(TEXT);e.setHintTextColor(SUB);e.setBackground(bg(PANEL));
@@ -124,7 +156,12 @@ public final class LiveActivity extends Activity implements Input.Listener {
         TextView value=text(initial+"%",14,TEXT);value.setGravity(Gravity.END);row.addView(value,dp(55),-2);
         bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar b,int n,boolean user){
-                value.setText(n+"%");if(running()){if(isVoice)job.mix.voice=n;else job.mix.music=n;}
+                value.setText(n+"%");
+                if(b==bgmVolume){
+                    if(user){BgmSettings.volume(LiveActivity.this,n);if(running())job.mix.bgmVolume=n;}
+                    return;
+                }
+                if(running()){if(isVoice)job.mix.voice=n;else job.mix.music=n;}
             }
             public void onStartTrackingTouch(SeekBar b){}
             public void onStopTrackingTouch(SeekBar b){}
@@ -141,6 +178,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
         com.serenegiant.utils.UVCUtils.init(getApplication());
         scroll=new ScrollView(this);scroll.setFitsSystemWindows(true);scroll.setBackgroundColor(BG);
         page=group(false);page.setPadding(dp(16),dp(16),dp(16),dp(44));scroll.addView(page);setContentView(scroll);
+        mixer=new FloatingMixer(this,getWindow(),micControl);
         LinearLayout head=add(page,group(true),0,45);
         Button back=btn("‹",v->back());back.setTextSize(25);back.setContentDescription("戻る");head.addView(back,dp(44),dp(42));
         part(head,text("  V Capture   LIVE",20,TEXT),1);
@@ -149,9 +187,16 @@ public final class LiveActivity extends Activity implements Input.Listener {
         comments=new RoomPanel(this,page,portal);
         config=add(page,group(false),8,0);
         LinearLayout row=add(config,group(true),0,48);
-        for(int i=0;i<3;i++){int n=i;tabs[i]=btn(modes[i],v->switchTo(n));part(row,tabs[i],1);}
+        for(int n:sources){
+            Button tab=tabs[n]=btn(modes[n],v->switchTo(n));tab.setMaxLines(1);
+            tab.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            part(row,tab,n==ANDROID_CAST?1.65f:n==SCREEN?1.2f:1);
+        }
         select=add(config,btn("動画を選択",v->select()),10,46);
         sourceNote=add(config,text("",13,SUB),9,0);
+        privacy=add(config,btn(PrivacyOptions.summary(this),v->PrivacyOptions.panel(this)),6,46);
+        privacy.setTextColor(MINT);
+        portrait=check(config,"キャストを縦長の配信枠で映す",false);
         program=check(config,"作品音を送る",true);mic=check(config,"解説マイクを使う（配信途中でも変更可）",false);
         loop=check(config,"終了したら先頭から繰り返す",true);
         pass=check(config,"映像を再圧縮しない（テロップなし）",false);
@@ -176,14 +221,18 @@ public final class LiveActivity extends Activity implements Input.Listener {
         showroom.setOnCheckedChangeListener((button,on)->{
             prefs.edit().putBoolean("showroom",on).apply();
             if(on)pass.setChecked(false);
-            pass.setEnabled(!on);show(codecs,!on);show(probe,on && !getIntent().getBooleanExtra("studio-settings",false));show(saver,probe.getVisibility()==View.VISIBLE);
+            portrait.setEnabled(!on);pass.setEnabled(!on);show(codecs,!on);show(probe,on && !getIntent().getBooleanExtra("studio-settings",false));show(saver,probe.getVisibility()==View.VISIBLE);
             if(!on)probe.setChecked(false);
             if(usb!=null){closeUsb();switchTo(USB);status.setText("設定変更のため USB を再接続してください");}
             describe();
         });
-        pass.setEnabled(!showroom.isChecked());show(codecs,!showroom.isChecked());show(probe,showroom.isChecked());show(saver,showroom.isChecked());
+        portrait.setEnabled(!showroom.isChecked());pass.setEnabled(!showroom.isChecked());show(codecs,!showroom.isChecked());show(probe,showroom.isChecked());show(saver,showroom.isChecked());
         Button guide=add(config,btn("配信設定ガイド　／　画質と fps の選び方　›",v->StreamGuide.open(this)),8,47);
         guide.setTextColor(MINT);
+        if(getIntent().getBooleanExtra("studio-settings",false)){
+            Button edge=add(config,btn("アクションボタンの位置",v->AvatarPad.choose(this,(Button)v)),8,47);
+            edge.setText("アクションボタンの位置　"+AvatarPad.EDGES[AvatarPad.edge(getSharedPreferences("avatar-controls",0))]+"　›");
+        }
         add(config,text("配信先",16,TEXT),10,0);
         useObs=check(config,"SHOWROOM の OBSアクセスキーを使う",prefs.getBoolean("obs-lookup",false));
         LinearLayout obsPanel=add(config,group(false),0,0);
@@ -199,7 +248,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
         Button site=add(obsPanel,btn("SHOWROOM 公式でログイン・OBS登録",v->{
             linked.setChecked(true);
             boolean ready=!getIntent().getBooleanExtra("studio-settings",false) &&
-                (mode==SCREEN || mode==FILE && file!=null || mode==USB && connected);
+                (cast(mode) || mode==SCREEN || mode==FILE && file!=null || mode==USB && connected);
             if(ready && obsKey.length()==0){
                 portal.open(()->{lanChoice=null;offline=false;requestStart();});
             }else portal.open(null);
@@ -253,6 +302,8 @@ public final class LiveActivity extends Activity implements Input.Listener {
             prefs.edit().putBoolean("obs-lookup",on).apply();
         });
         show(obsPanel,useObs.isChecked());show(manual,!useObs.isChecked());
+        bgmSettings=new BgmSettings(this);
+        bgmButton=add(config,bgmSettings.button(this),10,48);
         rehearse=add(config,btn("リハーサル　／　外部送信なし",v->{lanChoice=null;offline=true;requestStart();}),12,46);
         rehearse.setTextColor(MINT);
         Button lanStart=add(config,btn("Wi-Fi テスト　／　別のスマホで見る",v->{
@@ -260,8 +311,13 @@ public final class LiveActivity extends Activity implements Input.Listener {
             if(effective().kbps>8000){toast("Wi-Fi テストは映像 8000 kbps 以下でお試しください");return;}
             LanUi.choose(this,server->{lanChoice=server;offline=true;requestStart();});
         }),8,48);lanStart.setTextColor(MINT);
-        FrameLayout preview=add(page,new FrameLayout(this),14,185);preview.setBackgroundColor(Color.BLACK);
-        texture=new TextureView(this);preview.addView(texture,-1,-1);
+        texture=new TextureView(this);
+        CastPreview preview=castView=add(page,new CastPreview(this,texture,false,this::sizePreview),14,185);
+        scroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{
+            if(castView.expanded() && (b-t!=ob-ot || r-l!=or-ol)){
+                fitPreview();
+            }
+        });
         blank=text("",14,SUB);blank.setGravity(Gravity.CENTER);blank.setBackgroundColor(0xff080b10);preview.addView(blank,-1,-1);
         texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener(){
             public void onSurfaceTextureAvailable(SurfaceTexture t,int w,int h){screen=new Surface(t);bind();}
@@ -275,6 +331,16 @@ public final class LiveActivity extends Activity implements Input.Listener {
             public void onSurfaceTextureUpdated(SurfaceTexture t){}
         });
         status=add(page,text("",14,MINT),10,0);
+        cover=add(page,btn("映像を隠す",v->{
+            if(!running() || mode!=SCREEN)return;
+            ScreenPause p=job.tools.sharing;
+            if(p!=null)PrivacyOptions.command(job,p.hidden() && !p.resuming());
+        }),8,46);show(cover,false);
+        reconnect=add(page,btn("キャスト接続",v->{
+            if(!running() || !cast(mode) || !job.live)return;
+            if(job.desk.route.current().kind==phoneSource())job.desk.select(SourceSwitch.HOLD,null);
+            else connectPhone();
+        }),8,46);show(reconnect,false);
         lanView=add(page,btn("視聴用 QR ・ ファイル受信 ・ 結果",v->{if(job!=null)LanUi.show(this,job.lan);}),8,46);
         show(lanView,false);
         LinearLayout actions=add(page,group(true),10,50);
@@ -291,13 +357,18 @@ public final class LiveActivity extends Activity implements Input.Listener {
         });
         start.setTextSize(16);start.setBackground(bg(RED));start.setTextColor(BG);part(actions,start,3);
         mute=btn("マイク切",v->micControl.tap(job));part(actions,mute,2);
-        mute.setOnLongClickListener(v->micControl.hold(job));
+        mute.setOnLongClickListener(v->{micControl.hold(job);return true;});
+        PressHelp.bind(this,start,()->!running()?"配信開始":job.lan!=null || job.rehearsal?"テスト終了":"配信停止");
+        PressHelp.bind(this,select,()->cast(mode)?"名前変更":mode==USB?"USB 接続":"動画を選択");
+        PressHelp.bind(this,privacy,"通知対策の設定　›");
+        PressHelp.bind(this,restoreLimit,"上限");
+        PressHelp.bind(this,obsDelete,"OBS削除");
+        PressHelp.bind(this,deleteKey,"配信先削除");
         Button log=add(page,btn("診断ログを見る・コピー",v->diagnostics()),8,46);log.setTextColor(MINT);
         add(page,text("音声ミキサー",18,TEXT),19,0);
         meter=add(page,text("入力音  —　　　マイク  —",13,MINT),8,0);
         music=gain("入力音",80,false);voice=gain("解説マイク",100,true);
-        Button effects=add(page,btn(VoiceFxDialog.label(this),null),3,46);effects.setTextColor(MINT);
-        effects.setOnClickListener(v->new VoiceFxDialog(this,()->effects.setText(VoiceFxDialog.label(this))));
+        bgmVolume=gain("BGM",BgmSettings.volume(this),false);bgmLine=(LinearLayout)bgmVolume.getParent();
         duck=check(page,"話している間、入力音を自動で下げる",true);
         listen=check(page,"端末で作品音を聴く（イヤホン推奨）",false);
         captionBox=add(page,group(false),12,0);add(captionBox,text("テロップ",18,TEXT),0,0);
@@ -315,7 +386,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
         duck.setOnCheckedChangeListener((b,val)->{if(running())job.mix.duck=val;});
         listen.setOnCheckedChangeListener((b,val)->{if(running())job.listen=val;volume();});
         Broadcast existing=Broadcast.active;
-        if(existing!=null && existing.mode==SCREEN){
+        if(existing!=null && existing.mode==SCREEN && existing.castOut==null){
             job=existing;mode=SCREEN;music.setProgress(job.mix.music);voice.setProgress(job.mix.voice);duck.setChecked(job.mix.duck);
             caption=job.tools.title;
             if(caption!=null){title.setText(caption.text);top.setChecked(caption.top);large.setChecked(caption.large);applyTitle(true);}
@@ -347,20 +418,32 @@ public final class LiveActivity extends Activity implements Input.Listener {
         if(running() || asking)return;
         if(n!=USB)closeUsb();
         mode=n;describe();
-        for(int i=0;i<3;i++){tabs[i].setBackground(bg(n==i?0xff23483e:PANEL));tabs[i].setTextColor(i==n?MINT:TEXT);}
+        show(bgmLine,n!=FILE);show(bgmButton,n!=FILE || getIntent().getBooleanExtra("studio-settings",false));
+        for(int i:sources){tabs[i].setBackground(bg(n==i?0xff23483e:PANEL));tabs[i].setTextColor(i==n?MINT:TEXT);}
         show(select,n!=SCREEN);show(rehearse,n!=SCREEN);show(loop,n==FILE);show(listen,n==FILE);show(pass,n==FILE);
         show(captionBox,n!=FILE || !pass.isChecked());show(blank,true);
-        program.setChecked(n==FILE);
-        program.setText(n==FILE?"作品の音声を送る":n==USB?"USB の音声も送る":"他のアプリの再生音も送る");
-        select.setText(n==USB?(usb==null?"USB を接続":"USB を切断"):file==null?"動画を選択":fileName+"　›");
-        sourceNote.setText(n==FILE?"スタジオから書き出した MP4 を選択。音声は 44.1 / 48 kHz に対応。":
+        show(privacy,n==SCREEN);show(portrait,cast(n));program.setChecked(n==FILE || cast(n));
+        program.setText(cast(n)?phoneName()+" の音声を送る":n==FILE?"作品の音声を送る":n==USB?"USB の音声も送る":"他のアプリの再生音も送る");
+        select.setText(cast(n)?"接続先　"+CastSettings.name(this)+"　› 名前を変更":n==USB?(usb==null?"USB を接続":"USB を切断"):file==null?"動画を選択":fileName+"　›");
+        sourceNote.setText(cast(n)?(n==ANDROID_CAST?"もう1台の V Capture で「Android 送信」を選びます。":"")+"同じ Wi-Fi で受信。開始後は待機映像を送り、プレビューを確認してから「配信に映す」を押します。待機中もオンのマイクは届きます。SHOWROOM 互換時は横枠です。":n==FILE?"スタジオから書き出した MP4 を選択。音声は 44.1 / 48 kHz に対応。":
           n==USB?"iPhone の HDMI 出力を UVC ボードに接続します。USB音と内蔵マイクの同時利用は端末により異なります。":
-          "全画面共有では通知も映ります。アプリの自動停止タイマーはありません。端末をロックすると共有・配信が止まることがあります。");
-        blank.setText(n==FILE?"配信開始後に動画を表示":n==USB?"USB 入力を待っています":"共有する画面は開始時に選択");
+          "通知を映さないため「アプリ1つ」を推奨。画面全体では通知欄を開く前に本体かリモコンで「映像を隠す」を押してください。解説マイクは別操作です。");
+        blank.setText(cast(n)?"配信開始後に "+phoneName()+" を接続":n==FILE?"配信開始後に動画を表示":n==USB?"USB 入力を待っています":"共有する画面は開始時に選択");
         tip.setText(n==SCREEN?"配信中は別のアプリに移れます。停止は通知またはこの画面から。再生音は録音を許可したアプリのみです。":"配信中はこの画面を開いたままにします。別のアプリに移ると配信が終了します。");
         status.setText("配信待機　／　"+modes[n]);show(mute,false);
     }
+    private void connectPhone(){
+        if(!running() || !job.live || pairing!=null || job.show.stopped)return;
+        boolean tall=job.height>job.width;
+        MirrorSession m=new MirrorSession(tall?720:1280,tall?1280:720,mode==ANDROID_CAST);
+        m.audio.enable(job.program);
+        job.desk.select(phoneSource(),m);
+        pairing=new MirrorDialog(this,job,m);
+    }
     private void select(){
+        if(cast(mode)){
+            CastSettings.edit(this,()->select.setText("接続先　"+CastSettings.name(this)+"　› 名前を変更"));return;
+        }
         if(mode==FILE){
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE);
             try{startActivityForResult(i,20);}catch(Exception e){toast("動画を選択できません");}
@@ -515,7 +598,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
             Trace.note("USB映像が未接続または未到着");toast("USB 映像を確認してから開始してください");return;
         }
         try{if(!offline){endpoint();Trace.note(useObs.isChecked()?"SHOWROOM OBS 自動取得を選択":"配信設定の確認完了");}}catch(IOException e){destinationError(e);return;}
-        if((mic.isChecked() || mode!=FILE && program.isChecked()) && checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
+        if((mic.isChecked() || mode!=FILE && !cast(mode) && program.isChecked()) && checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
             Trace.step("マイク権限の確認");requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},11);return;
         }
         if(mode==SCREEN && Build.VERSION.SDK_INT>=33 && !notificationsAsked && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){
@@ -537,6 +620,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
     }
     protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);asking=false;
+        if(request==BgmSettings.PICK){bgmSettings.result(this,result,data);return;}
         if(result!=RESULT_OK || data==null){if(request==21)Trace.note("画面共有をキャンセル");return;}
         if(request==20 && data.getData()!=null){
             file=data.getData();fileName="選択済みの動画";
@@ -556,7 +640,10 @@ public final class LiveActivity extends Activity implements Input.Listener {
             if(Build.VERSION.SDK_INT>=30){Rect rect=getWindowManager().getMaximumWindowMetrics().getBounds();metrics.widthPixels=rect.width();metrics.heightPixels=rect.height();}
             else getWindowManager().getDefaultDisplay().getRealMetrics(metrics);
             int w=metrics.widthPixels,h=metrics.heightPixels;
-            if(mode==USB){w=usb.size.width;h=usb.size.height;usb.preview(null);}
+            if(cast(mode)){
+                boolean tall=portrait.isChecked() && !showroom.isChecked();
+                w=tall?720:1280;h=tall?1280:720;
+            }else if(mode==USB){w=usb.size.width;h=usb.size.height;usb.preview(null);}
             else{
                 if(mode==FILE){
                     Trace.step("動画のサイズ・回転情報の取得");try(MediaMetadataRetriever md=new MediaMetadataRetriever()){
@@ -584,6 +671,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
             Commentary mix=new Commentary(mic.isChecked());mix.loop=mode==FILE && loop.isChecked();
             mix.music=music.getProgress();mix.voice=voice.getProgress();mix.duck=duck.isChecked();
             job=new Broadcast(this,mode,w,h,metrics.densityDpi,mode==FILE?file:null,mode==USB?usb:null,program.isChecked(),ep,mix,options,inputW,inputH,sr,probe.isChecked(),!offline && useObs.isChecked());
+            if(cast(mode)){job.desk=new SwitchDesk(job,0);offerCast=true;}
             if(offline)job.lan=lanChoice;lanChoice=null;
             job.pass=mode==FILE && pass.isChecked();job.listen=listen.isChecked();job.tools.set(caption);
             if(!offline && !job.pass && adaptive.isChecked() && options.kbps>48){
@@ -620,10 +708,32 @@ public final class LiveActivity extends Activity implements Input.Listener {
         }catch(Exception e){closeLocal();}
     }
     private void closeLocal(){if(local!=null)local.release();local=null;playerReady=false;lastRound=-1;}
-    private String db(int n){return n==0?"−∞":String.format(Locale.US,"%.0f",20*Math.log10(n/32768.0));}
     private void update(){
+        mixer.bind(job);
+        if(job!=null && job.live && !job.done){
+            if(music.getProgress()!=job.mix.music)music.setProgress(job.mix.music);
+            if(voice.getProgress()!=job.mix.voice)voice.setProgress(job.mix.voice);
+            if(duck.isChecked()!=job.mix.duck)duck.setChecked(job.mix.duck);
+        }
         comments.bind(job);
-        if(job==null)return;
+        if(bgmVolume!=null && !bgmVolume.isPressed()){
+            int value=running()?job.mix.bgmVolume:BgmSettings.volume(this);
+            if(value!=bgmVolume.getProgress())bgmVolume.setProgress(value);
+        }
+        if(job==null){
+            if(mode==SCREEN){
+                String next=PrivacyOptions.summary(this);
+                if(!next.contentEquals(privacy.getText()))privacy.setText(next);
+            }
+            return;
+        }
+        ScreenPause g=job.tools.sharing;
+        show(cover,mode==SCREEN && g!=null && !job.done);
+        if(mode==SCREEN && g!=null){
+            cover.setEnabled(!g.checking);
+            String label=g.checking?"通知対策を確認中":g.action()+"　／　"+g.status();
+            if(!label.contentEquals(cover.getText()))cover.setText(label);
+        }
         portal.update(job);
         RemoteTools.Title current=job.tools.title;
         if(caption!=current){
@@ -634,7 +744,9 @@ public final class LiveActivity extends Activity implements Input.Listener {
                 title.setText(current.text);top.setChecked(current.top);large.setChecked(current.large);
             }
         }
+        if(pairing!=null && !pairing.update())pairing=null;
         if(job.done){
+            castView.select(null);offerCast=false;show(reconnect,false);
             show(lanView,false);closeLocal();String result=job.status;job=null;offline=false;start.setBackground(bg(RED));start.setText("●　配信開始");
             getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             show(config,true);boolean source=program.isChecked();switchTo(mode);program.setChecked(source);
@@ -644,11 +756,18 @@ public final class LiveActivity extends Activity implements Input.Listener {
         long t=job.mix.elapsed/1000000;
         timer.setText(String.format(Locale.US,"%02d:%02d:%02d",t/3600,t/60%60,t%60));
         if(job.lan!=null && !qrShown && job.live)qrShown=LanUi.show(this,job.lan);
-        status.setText((job.lan!=null?"Wi-Fi テスト":job.rehearsal?"リハーサル・外部送信なし":job.status)+"　／　"+modes[mode]+(mode==FILE && job.live?"　"+(job.cycle+1)+" 周目":"")+(job.encodingInfo==null?"":"\n"+job.encodingInfo)+
+        if(cast(mode) && job.live && !job.show.stopped){
+            SourceSwitch.Pick<Object> selected=job.desk.route.current();
+            castView.select(selected.kind==phoneSource() && job.desk.route.active(selected)?selected:null);
+            if(offerCast){offerCast=false;connectPhone();}
+            show(reconnect,true);
+            reconnect.setText(job.desk.route.current().kind==phoneSource()?phoneName()+" を切断して待機":phoneName()+" を再接続");
+        }
+        status.setText((job.lan!=null?"Wi-Fi テスト":job.rehearsal?"リハーサル・外部送信なし":job.status)+"　／　"+modes[mode]+(cast(mode)?"　"+job.desk.status():"")+(mode==FILE && job.live?"　"+(job.cycle+1)+" 周目":"")+(job.encodingInfo==null?"":"\n"+job.encodingInfo)+
             (job.lan!=null?"\n"+job.lan.report():"")+
             (job.live && !job.rehearsal?"\n"+job.show.net.uplink.status():""));
         micControl.update(mute,job);
-        meter.setText("入力音  "+db(job.mix.inputPeak)+" dB　　　"+(job.mix.mic.sending()?"マイク "+db(job.mix.peak)+" dB":job.mix.mic.status())+"\nタップで入／切・長押しで消音");
+        meter.setText(FloatingMixer.status(job));
         if(playerReady && local!=null && job.live)try{
             if(lastRound!=job.cycle || Math.abs(local.getCurrentPosition()-job.pos/1000)>1250){
                 local.seekTo(job.pos/1000,MediaPlayer.SEEK_CLOSEST);lastRound=job.cycle;
@@ -662,12 +781,14 @@ public final class LiveActivity extends Activity implements Input.Listener {
     protected void onPause(){micControl.pause();super.onPause();}
     protected void onStop(){
         micControl.stop();
+        if(pairing!=null){pairing.cancel();pairing=null;}
         visible=false;handler.removeCallbacks(tick);
         if(running() && mode!=SCREEN){job.stop();closeLocal();}
         if(usb!=null && !running())closeUsb();
         super.onStop();
     }
     protected void onDestroy(){
+        if(mixer!=null)mixer.close();
         if(portal!=null)portal.destroy();
         if(testing!=null){testing.cancel();testing=null;}
         if(testDialog!=null)testDialog.dismiss();
@@ -676,6 +797,7 @@ public final class LiveActivity extends Activity implements Input.Listener {
         closeLocal();closeUsb();super.onDestroy();
     }
     private void back(){
+        if(castView!=null && castView.back())return;
         if(!running()){finish();return;}
         new AlertDialog.Builder(this).setMessage("配信を停止して戻りますか？").setNegativeButton("続ける",null)
             .setPositiveButton("停止",(d,i)->{if(job!=null)job.stop();}).show();

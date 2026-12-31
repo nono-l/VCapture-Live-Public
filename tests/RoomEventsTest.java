@@ -34,6 +34,10 @@ public final class RoomEventsTest {
             eq(types.contains(obj.getString("t")),true);
             eq(obj.getLong("seq")>previous,true);previous=obj.getLong("seq");
             if(obj.getString("t").equals("2"))eq(obj.getJSONObject("fields").getLong("g"),1234L);
+            if(obj.getString("t").equals("18")){
+                eq(obj.getJSONObject("fields").getString("m"),"<string>");
+                eq(obj.getJSONObject("fields").getString("me"),"<string>");
+            }
             if(obj.getString("t").equals("77"))eq(obj.getJSONObject("fields").getJSONObject("data").getString("user_id"),"<number>");
         }
         return summary;
@@ -77,6 +81,56 @@ public final class RoomEventsTest {
         Files.write(Path.of("build/room-test/mock-events.zip"),buf.toByteArray());
         log.clear();eq(box.list(false,1).size(),1);
         eq(log.snapshot().received,0L);
+        String m="秘密ユーザー🎀🫧✨さんが初訪問✨";
+        String visit=new JSONObject().put("t",18).put("tt",1).put("u",987654321)
+            .put("m",m).put("me","First visit by 秘密ユーザー").put("c","FF6C1A").toString();
+        send(stream,visit);
+        RoomEvents.Snapshot events=log.snapshot();
+        eq(events.all.get(0).message,m);eq(events.all.get(0).raw,visit);
+        eq(events.select(Set.of(),true).size(),0);
+        eq(events.select(Set.of("18"),false).size(),1);
+        eq(RoomEvents.label("18"),"t=18　イベント");
+        eq(box.list(false,3).size(),1);eq(box.list(false,3).get(0).text,m);
+        buf.reset();EventLog.write(buf,events,events.all,"all");
+        verify(buf.toByteArray(),1,Set.of("18"));
+        send(stream,"{\"t\":18,\"me\":\"English only\"}");
+        eq(box.list(false,3).size(),1);
+        log.clear();
+        eq(box.list(false,4).size(),1);
+        eq(box.list(false,4).get(0).text,m);
+        eq(box.list(false,4).get(0).name,"初訪問・受信時刻");
+        send(stream,new JSONObject().put("t",1).put("cm",m).put("m",m).toString());
+        send(stream,new JSONObject().put("t",18).put("m","入室さんがフォローしました").toString());
+        JSONObject again=new JSONObject().put("t","18").put("m","秘密ユーザーさんが２回目の訪問✨")
+            .put("me","First visit by X").put("u",987654321).put("created_at",1704067200L);
+        send(stream,again.toString());send(stream,again.toString());
+        send(stream,again.put("created_at",1704067200000L).toString());
+        send(stream,again.put("created_at",1704067230000L).put("m","秘密ユーザーさんが再入室しました").toString());
+        send(stream,again.put("created_at",1704067231L).toString());
+        eq(box.list(false,4).size(),4);
+        RoomInbox.Entry e=box.list(false,4).get(0);
+        eq(e.name,"再訪");eq(e.time,1704067200000L);eq(RoomInbox.visitClock(e),"09:00");
+        eq(box.show(e),false);eq(box.find(e.serial),null);
+        box.mark(box.list(false,3).get(0),true);eq(box.list(false,4).size(),4);
+        log.clear();
+        log.request("/api/live/polling");
+        send(stream,"{\"t\":100,\"created_at\":1704067231}");
+        log.request("/api/live/stage_user_list");log.request("/api/live/token");
+        log.request("/api/room/987654321");log.request("/api/live/visit_list?token=ACCESS_STRING");
+        log.request("/assets/file.js");
+        RoomEvents.Snapshot diag=log.snapshot();
+        eq(diag.calls.size(),5);eq(diag.observed,5L);
+        eq(diag.nearby(diag.all.get(0)).contains("live/stage_user_list"),true);
+        eq(box.list(false,4).size(),4);
+        buf.reset();EventLog.write(buf,diag,diag.all,"all");
+        JSONArray trace=verify(buf.toByteArray(),1,Set.of("100")).getJSONArray("web_requests");
+        eq(trace.getJSONObject(0).getString("api"),"live/polling");
+        eq(trace.getJSONObject(0).getLong("elapsed_ms")<=diag.all.get(0).ms,true);
+        eq(trace.getJSONObject(1).getLong("elapsed_ms")>=diag.all.get(0).ms,true);
+        for(int i=2;i<5;i++)eq(trace.getJSONObject(i).getString("api"),"other");
+        for(int i=0;i<1030;i++)log.request("/api/live/polling");
+        eq(log.snapshot().calls.size(),1024);log.clear();eq(log.snapshot().calls.size(),0);
+        System.out.println("PASS notifications, repeated visits, timestamps, dedup, no stage/100/comment inference, safe API timings");
         for(int i=0;i<2030;i++)send(stream,"{\"t\":"+(i%67)+"}");
         eq(frozen.all.size(),9);eq(log.snapshot().all.size(),2000);
         eq(log.snapshot().counts().size(),67);eq(log.snapshot().all.get(0).id,31L);

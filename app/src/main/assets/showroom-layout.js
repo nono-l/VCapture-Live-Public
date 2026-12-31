@@ -1,4 +1,4 @@
-/* Local presentation only. Native code receives a status and counts, never page content. */
+/* Local presentation and explicit vote-tab selection. Native code receives a status and counts, never page content. */
 ((op, x, y) => {
   'use strict';
   if (window !== window.top || location.protocol !== 'https:' || location.port ||
@@ -45,10 +45,10 @@
     const style=getComputedStyle(e);
     return e.matches('[role=dialog],dialog,.modal') || ['absolute','fixed','sticky'].includes(style.position);
   }
-  function candidates(e){
+  function candidates(e,live=false){
     const chain=[];
     for(;e && e!==body && e!==doc.documentElement;e=e.parentElement){
-      if(!(e instanceof HTMLElement) || !/^(DIV|SPAN|SECTION|ASIDE|ARTICLE|P|LI|UL|OL|FIGURE|IMG)$/.test(e.tagName) || !visible(e))continue;
+      if(!(e instanceof HTMLElement) || (!/^(DIV|SPAN|SECTION|ASIDE|ARTICLE|P|LI|UL|OL|FIGURE|IMG)$/.test(e.tagName) && !(live && e.matches('button,a,input[type=button],input[type=submit]'))) || !visible(e))continue;
       const r=e.getBoundingClientRect();
       if(r.width<4 || r.height<4)continue;
       if(e.parentElement===body && !floating(e) && r.width>=vw()*.96 && r.height>=vh()*.96)continue;
@@ -80,10 +80,10 @@
     restore(item);return false;
   });
   if(st.focus && (!st.focus.isConnected || !visible(st.focus)))unfront();
-  if(op==='pick'){
+  if(op==='pick' || op==='pickLive'){
     clear();
     const hit=doc.elementFromPoint(vx()+x*vw(),vy()+y*vh());
-    st.chain=candidates(hit);
+    st.chain=candidates(hit,op==='pickLive');
     let choice=st.chain.findIndex(el=>{
       const r=el.getBoundingClientRect();
       return floating(el) && r.width>=68 && r.height>=28 && r.width*r.height<vw()*vh()*.9;
@@ -99,12 +99,12 @@
     return highlight();
   }
   let chosen=null;
-  if(op==='hide' || op==='raisePoll'){
+  if(op==='hide' || op==='raisePoll' || op==='raiseLive'){
     const e=st.chain[st.index],old=st.bounds;
     if(!e || !e.isConnected || !visible(e)){clear();return 'missing';}
     const check=highlight();
     if(!check.startsWith('select:') || old.some((v,i)=>Math.abs(v-st.bounds[i])>6)){clear();return 'moved';}
-    if(op==='raisePoll'){chosen=e;clear();}
+    if(op==='raisePoll' || op==='raiseLive'){chosen=e;clear();}
     else{
       if(st.hidden.length>=8){clear();return 'limit';}
       const item={el:e,display:e.style.getPropertyValue('display'),priority:e.style.getPropertyPriority('display')};
@@ -147,14 +147,92 @@
     }
     return target;
   }
+  const excluded='textarea,select,[contenteditable],pre,code,[role=log],[role=feed],.chat,.comment,[class*="comment" i],[class*="chat-" i],[id*="comment" i],[aria-hidden=true],[inert]';
+  const compact=t=>(t||'').replace(/[\s・／/｜|:：&＆]+/g,'');
+  // Match short UI labels only. Never read a form field, answer or stream key.
+  function labels(e){
+    const names=[e.getAttribute('aria-label'),e.getAttribute('title'),e.getAttribute('alt')];
+    if(e.matches('input[type=button],input[type=submit]'))names.push(e.getAttribute('value'));
+    if(e.childElementCount<=6 && !e.querySelector('input,textarea,select,[contenteditable]')){
+      names.push(e.textContent);
+      const image=e.querySelector('img[alt]');
+      if(image)names.push(image.alt);
+    }
+    return names.filter(t=>t && t.length<=42).map(compact);
+  }
+  function voteTab(){
+    const selectors='[role=tab],[role=button],button,a,li,dt,div,span,label,[data-tab]';
+    let winner=null,best=0;
+    for(const e of body.querySelectorAll(selectors)){
+      if(e.closest(excluded) || !labels(e).includes('投票テロップ') || !visible(e))continue;
+      const parent=e.parentElement;
+      const neighbors=parent && Array.from(parent.children).some(n=>n!==e &&
+        labels(n).some(t=>/^(WELCOMEコメント|ライブタグ設定|ライブテーマ|スペシャルギフト)$/i.test(t)));
+      const tab=e.matches('[role=tab],[data-tab]') || /tab/i.test(e.className+' '+e.id);
+      const group=e.closest('[role=tablist],.tabs,.tab,ul,ol,nav') || /tab/i.test(parent.className);
+      const score=(tab?10:0)+(neighbors?8:0)+(group?3:0)+(e.matches('button,a,[role=button]')?5:0);
+      if(score<=best || (!tab && !neighbors && !group && !e.matches('button,a,[role=button]')))continue;
+      // Prefer the actual control when the label is wrapped in a list item.
+      const control=e.closest('button,a,[role=tab]') || e.querySelector('button,a,[role=tab]') || e;
+      if(!visible(control) || !labels(control).includes('投票テロップ'))continue;
+      winner=control;best=score;
+    }
+    return winner;
+  }
+  function openVoteTab(){
+    let tab=voteTab();
+    if(!tab)return null;
+    const wrapper=tab.closest('li,[role=tab]') || tab;
+    const selected='[aria-selected=true],[aria-pressed=true],[aria-current=true],.active,.selected,.is-active,.is-selected,.current,.on';
+    const link=tab.closest('a[href]'), button=tab.closest('button');
+    const actionLabel=labels(tab).some(t=>/開始|終了|送信|実施|投票する/.test(t));
+    if(!actionLabel && !tab.matches(selected) && !wrapper.matches(selected) &&
+       !tab.closest('label,[disabled],[aria-disabled=true],.disabled,[inert]') &&
+       !(button && button.form && button.type!=='button') &&
+       (!link || /^(?:#.*|javascript:void\(0\);?)?$/i.test(link.getAttribute('href').trim()))){
+      // This is the only automatic click. Never activate a launch, vote or submission control.
+      tab.click();
+      if(!tab.isConnected || !visible(tab))tab=voteTab();
+    }
+    return tab;
+  }
+  function voteWindow(tab){
+    if(!tab)return null;
+    let fallback=null;
+    for(let p=tab.parentElement;p && p!==body;p=p.parentElement){
+      if(!p.matches('div,section,aside,article,form,fieldset,dialog,[role=dialog]') || !visible(p))continue;
+      const r=p.getBoundingClientRect();
+      if(r.width<112 || r.height<76 || p.matches('[role=tablist]'))continue;
+      if(floating(p))return p;
+      if(!fallback && (p.querySelector('[role=tabpanel],textarea,input,select') || r.height>=130))fallback=p;
+    }
+    return fallback;
+  }
+  function findLive(){
+    // Raise the original control, keeping its listeners and disabled state intact.
+    let best=-1,target=null;
+    const control='button,a,[role=button],input[type=button],input[type=submit],[onclick]';
+    for(const e of body.querySelectorAll(control+',div,span,li,img[alt],[aria-label]')){
+      if(e.closest(excluded))continue;
+      const names=labels(e);
+      const regular=names.some(t=>/^(?:(?:ライブ|生)?配信|ライブ|LIVE|放送)(?:を)?(?:開始|スタート|終了|停止|終わる|始める|終える)(?:する)?$|^(?:GoLive|StartLive|EndLive|StopLive)$/i.test(t));
+      if(!regular && !names.some(t=>/^(?:ライブ|生)?配信する$|^ライブをする$/.test(t)))continue;
+      const el=e.closest(control) || e;
+      if(!visible(el))continue;
+      const key=el.id+' '+el.getAttribute('class');
+      const styled=/(?:btn|button|live|broadcast|stream|start|stop|finish)/i.test(key);
+      const score=(regular?20:0)+(el.matches(control)?10:0)+(styled?5:0)+
+        (el.matches('button,input,[role=button]')?3:0)+(getComputedStyle(el).cursor==='pointer'?2:0)-
+        (el.closest('nav,header,[role=navigation]')?6:0);
+      if(score>best){target=el;best=score;}
+    }
+    return target;
+  }
   function findPoll(){
-    // Prefer a voting panel over its launcher. Only short labels and UI identifiers
-    // are matched locally. Do not inspect answers, activate tabs, or submit anything.
-    const ignored='input,textarea,select,[contenteditable],pre,code,[role=log],[role=feed],.chat,.comment,[class*="comment" i],[class*="chat-" i],[id*="comment" i]';
+    const ignored='input,'+excluded;
     const panel='div,span,section,aside,article,form,fieldset,dialog,[role=dialog],[role=tabpanel]';
     const title=/^(?:アンケート|投票)(?:の)?(?:設定|機能|管理|開始|終了|を開始|を終了|を作成|を実施|受付中|結果|中|パネル|数|テロップ)?$|^テロップ投票$|^(?:poll|survey|vote|voting|questionnaire|enquete)(?:settings?|results?)?$/i;
     const key=/(?:^|[^a-z])(?:enqu[eê]te|questionnaire|poll|survey|vote|voting)(?:$|[^a-z]|panel|window|modal|box|area|dialog|form|setting|tool|container|wrapper)/i;
-    const compact=t=>(t||'').replace(/[\s・／/｜|:：&＆]+/g,'');
     let best=-1,target=null;
     const matches=e=>key.test(e.id+' '+e.getAttribute('class'));
     for(const e of body.querySelectorAll('h1,h2,h3,h4,h5,h6,header,legend,label,li,span,strong,b,div,dt,th,p,a,button,section,aside,article,form,fieldset,dialog,[role=tab],[role=dialog],[aria-label],[title],img[alt]')){
@@ -186,12 +264,13 @@
     }
     return target;
   }
-  if(op==='front' || op==='poll' || op==='raisePoll'){
+  if(op==='front' || op==='poll' || op==='raisePoll' || op==='live' || op==='raiseLive'){
     clear();
-    const mode=op==='front'?1:2;
+    const mode=op==='front'?1:op==='live' || op==='raiseLive'?3:2;
     if(!chosen && st.mode===mode){unfront();}
     else{
-      const target=chosen || (mode===1?findObs():findPoll());
+      const tab=op==='poll'?openVoteTab():null;
+      const target=chosen || (mode===1?findObs():mode===3?findLive():voteWindow(tab) || findPoll() || tab);
       if(!target)return 'notfound';
       unfront();
       if(!st.sheet || !st.sheet.isConnected){
@@ -206,6 +285,7 @@
           'transform:none!important;margin:0!important;'+
           'box-sizing:border-box!important;max-height:'+Math.max(48,vh()-24)+'px!important;'+
           'max-width:'+Math.max(48,vw()-24)+'px!important;min-width:0!important;min-height:0!important;'+
+          (mode===3?'min-height:44px!important;min-width:96px!important;white-space:normal!important;':'')+
           'overflow:auto!important;box-shadow:0 0 0 3px #71ebc9!important}';
         if(st.sheet.textContent!==rule)st.sheet.textContent=rule;
       };

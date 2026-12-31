@@ -57,7 +57,7 @@ final class ShowroomAccess {
             c.setRequestMethod("GET");
             c.setRequestProperty("Accept","application/json");
             c.setRequestProperty("Cache-Control","no-store");
-            c.setRequestProperty("User-Agent","VCaptureLive/0.8.15 (Android)");
+            c.setRequestProperty("User-Agent","VCaptureLive/0.8.34 (Android)");
             int status=c.getResponseCode();
             check();
             if(status!=200){

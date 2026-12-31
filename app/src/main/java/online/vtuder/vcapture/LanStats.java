@@ -12,7 +12,7 @@ final class LanStats {
     private int windows,slow;
     volatile String studio="";
     private String line="準備中";
-    private static final String[] NAMES={"待機","動画","画面","STUDIO","iPhone","USB"};
+    private static final String[] NAMES={"待機","動画","画面","STUDIO","iPhone","USB","Android受信","ゲーム"};
     static long now(){return System.nanoTime()/1000000L;}
     synchronized void configure(int w,int h,int fps,int sampleRate,long time){
         width=w;height=h;goal=fps;rate=sampleRate;reset(time);

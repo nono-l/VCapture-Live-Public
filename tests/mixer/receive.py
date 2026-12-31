@@ -12,10 +12,10 @@ for track,spacing,count in [('video',125,96),('audio',22,563)]:
     assert len(ts)==count and all(0<y-x<=spacing for x,y in zip(ts,ts[1:])),(len(ts),track)
     print(track,len(ts),'packets, monotone timestamps')
 raw=sp.check_output(['ffmpeg','-v','error','-xerror','-i','received.flv','-vf','scale=1:1','-pix_fmt','rgb24','-f','rawvideo','-'])
-for i,color in enumerate([0x202040,0xee2020,0xeeee20,0x2020ee,0x20ee20,0x202040,0x202040,0xee2020,0x202040,0xcc22ee,0x202040,0x20ee20]):
+for i,color in enumerate([0x202040,0xee2020,0x20eeee,0x2020ee,0x20ee20,0x202040,0x202040,0xeee020,0x202040,0xcc22ee,0x202040,0x20ee20]):
     offset=3*(i*8+4)
     assert all(abs(x-y)<15 for x,y in zip(raw[offset:offset+3],color.to_bytes(3,'big')))
-print('PASS one loopback RTMP connection, 12 scenes including simulated iPhone, no gaps')
+print('PASS one loopback RTMP connection, 12 scenes including simulated USB, game and iPhone, no gaps')
 
 import numpy as np
 pcm=np.frombuffer(sp.check_output(['ffmpeg','-v','error','-i','received.flv','-ac','2','-ar','48000','-f','s16le','-']),dtype='<i2').reshape(-1,2)

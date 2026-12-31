@@ -19,6 +19,14 @@ public final class StudioActivity extends Activity {
     private final Handler ui=new Handler(Looper.getMainLooper());
     private WebView web;
     private SwitchPanel panel;
+    AvatarPanel avatar;
+    private LinearLayout header;
+    void showControls(boolean show){
+        header.setVisibility(show?View.VISIBLE:View.GONE);
+        comments.showBar(show);
+        if(avatar!=null && avatar.pad!=null)avatar.pad.controls(show);
+    }
+    void gameComments(){comments.openFromGame(job);}
     private RoomPanel comments;
     private ShowroomPortal portal;
     private boolean multi,notified;
@@ -28,21 +36,23 @@ public final class StudioActivity extends Activity {
     private StudioFiles files;
     private Button go,settings;
     private TextView state;
+    private BgmSettings bgmSettings;
     private Broadcast job;
+    private FloatingMixer mixer;
     volatile StudioFeed feed;
     StudioCache cache;
-    private final MicControl micControl=new MicControl(this);
+    final MicControl micControl=new MicControl(this);
     private boolean visible,qrShown;
     boolean rendererGone;
     private int minutes=3;
     private long until;
     private final Runnable refresh=new Runnable(){
         public void run(){
-            comments.bind(job);if(visible)portal.update(job);
+            mixer.bind(job);comments.bind(job);if(visible)portal.update(job);
             if(job==null)return;
             if(job.done){
                 String result=job.status;boolean lan=job.lan!=null;
-                detach();if(panel!=null)panel.bind(null);job=null;
+                detach();if(panel!=null)panel.bind(null);if(avatar!=null)avatar.bind(null);job=null;
                 state.setText(idle());settings.setText("配信設定");settings.setContentDescription("配信設定");settings.setTextColor(TEXT);settings.setEnabled(true);
                 go.setText(action());go.setBackgroundColor(RED);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -85,23 +95,32 @@ public final class StudioActivity extends Activity {
         Trace.attach(history.getString("rows",""),v->history.edit().putString("rows",v).apply());
         LinearLayout page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);
         page.setBackgroundColor(BG);page.setFitsSystemWindows(true);setContentView(page);
-        LinearLayout bar=new LinearLayout(this);page.addView(bar,-1,dp(46));
+        mixer=new FloatingMixer(this,getWindow(),micControl);
+        LinearLayout bar=header=new LinearLayout(this);page.addView(bar,-1,dp(46));
         Button back=add(bar,"‹",40,v->onBackPressed());back.setTextSize(25);back.setContentDescription("閉じる");
         state=new TextView(this);state.setTextSize(12);state.setTextColor(MINT);state.setGravity(Gravity.CENTER);
         state.setText(idle());bar.addView(state,new LinearLayout.LayoutParams(0,-1,1));
         state.setOnClickListener(v->info());
+        if(multi){avatar=new AvatarPanel(this);bar.addView(avatar.shortcut(true),dp(66),dp(43));}
         settings=add(bar,"配信設定",76,v->{
             if(job==null)startActivity(new Intent(this,LiveActivity.class).putExtra("studio-settings",true));
             else micControl.tap(job);
         });
-        settings.setOnLongClickListener(v->micControl.hold(job));
+        PressHelp.bind(this,back,"‹");
+        PressHelp.bind(this,state,"状況");
+        settings.setOnLongClickListener(v->{
+            if(job==null)return PressHelp.show(this,v,"配信設定");
+            micControl.hold(job);return true;
+        });
         go=add(bar,action(),98,v->{if(job==null)dialog();else stopNow();});
         go.setTextColor(BG);go.setBackgroundColor(RED);
+        PressHelp.bind(this,go,()->job==null?action():job.rehearsal || job.lan!=null?"テスト終了":"配信停止");
         portal=new ShowroomPortal(this,()->{});
         comments=new RoomPanel(this,page,portal);
         web=new WebView(this);web.setBackgroundColor(BG);web.setSaveEnabled(false);
         panel=new SwitchPanel(this,web,page,multi);
-        page.addView(web,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout workspace=avatar==null?page:avatar.pad.content;
+        workspace.addView(web,new LinearLayout.LayoutParams(-1,0,1));
         StudioEdition.configure(web);
         if(edition.id.isEmpty()){
             hubs=new StudioHubs(this,web);web.addJavascriptInterface(hubs,"StudioHubs");
@@ -130,18 +149,19 @@ public final class StudioActivity extends Activity {
         files=new StudioFiles(this,web);web.setWebChromeClient(files);
         web.addJavascriptInterface(files,"StudioHost");
         web.loadUrl(edition.url());
-        if(Broadcast.active!=null && Broadcast.active.desk!=null && (Broadcast.active.mode==Broadcast.SWITCH)==multi){
+        if(Broadcast.active!=null && Broadcast.active.desk!=null && Broadcast.active.mode==(multi?Broadcast.SWITCH:Broadcast.STUDIO)){
             job=Broadcast.active;minutes=(int)(job.desk.limitUs/60000000L);
             // Reattaching the controls must not tear down an ongoing projection.
-            if(job.desk.route.current().kind==SourceSwitch.STUDIO)job.desk.select(SourceSwitch.HOLD,null);
+            if(job.desk.route.current().kind==SourceSwitch.STUDIO || job.desk.route.current().kind==SourceSwitch.GAME)job.desk.select(SourceSwitch.HOLD,null);
+            if(avatar!=null)avatar.bind(job);
             panel.bind(job);go.setText("■ 停止");micControl.update(settings,job);refresh.run();
         }
     }
     private void info(){
         if(job!=null && job.lan!=null){LanUi.show(this,job.lan);return;}
-        String text=job==null && multi?"STUDIO "+edition.label()+"\n最初は待機画面を送ります。「動画」は端末の動画、「画面共有」はAndroid、「iPhone」は同じWi-FiのiPhone画面と音声、「STUDIO」は作品のみ。「待機」を再度押すと文言とメロディを設定できます。配信停止は上部の停止ボタンまたは通知から。":job==null?"VERMILION STUDIO "+edition.label()+"\n「メニュー」→「読込」→「プロジェクトを開く」でZIPを選択。終了前に「保存」でZIPを端末に保存してください。\n\n「今だけ配信」で作品だけを送信します。配信中のシークや変更もそのまま反映されます。":
+        String text=job==null && multi?"STUDIO "+edition.label()+"\n最初は待機画面を送ります。「動画」は端末の動画、「画面共有」はこの端末、「Android受信」は別のAndroid、「iPhone」は同じWi-FiのiPhone画面と音声、「USB」はキャプチャーボード、「STUDIO」は作品のみ。「ゲーム」はZIPを追加して、試し遊びの後に「配信に映す」で切り替えます。「待機」を再度押すと文言とメロディを設定できます。配信停止は上部の停止ボタンまたは通知から。":job==null?"VERMILION STUDIO "+edition.label()+"\n「メニュー」→「読込」→「プロジェクトを開く」でZIPを選択。終了前に「保存」でZIPを端末に保存してください。\n\n「今だけ配信」で作品だけを送信します。配信中のシークや変更もそのまま反映されます。":
             (job.rehearsal?"リハーサル（外部送信なし）":"配信状況")+"\n"+job.status+"\n"+(job.encodingInfo==null?"":job.encodingInfo)+"\n"+
-            (job.rehearsal?"":job.show.net.uplink.status())+"\n作品音のピーク "+job.mix.inputPeak+" ／ マイク "+job.mix.peak+
+            (job.rehearsal?"":job.show.net.uplink.status())+"\n"+FloatingMixer.status(job)+
             (feed==null?"":"\n"+feed.summary()+(feed.saved()<0?"":"\n作品の絵の保存 "+feed.saved()+"%"));
         new AlertDialog.Builder(this).setTitle("STUDIO").setMessage(text).setPositiveButton("閉じる",null)
             .setNeutralButton("ライセンス",(d,i)->licenses()).show();
@@ -169,18 +189,22 @@ public final class StudioActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.addView(body);
         TextView note=new TextView(this);note.setTextColor(TEXT);
         note.setText((obs?"SHOWROOM ・ OBSアクセスキー":"保存済みの手動配信先")+"\n"+enc.summary(true,false)+" ／ AAC "+enc.aac+" kbps\n\n作品だけを送ります。再生・停止・シークや編集結果はすぐ反映されます。停止中の絵も配信されます。リハーサルでは絵がそろうまで繰り返し再生し、本番で再利用します。\n\n自動停止までの時間");
-        if(multi)note.setText((obs?"SHOWROOM ・ OBSアクセスキー":"保存済みの手動配信先")+"\n"+enc.summary(true,false)+" ／ AAC "+enc.aac+" kbps\n\n「配信者準備中」で開始します。動画・画面共有・iPhone・STUDIO は配信中に選びます。iPhoneの音声は接続時に選択できます。解説マイクは待機中も有効です。\n\n自動停止までの時間");
+        if(multi)note.setText((obs?"SHOWROOM ・ OBSアクセスキー":"保存済みの手動配信先")+"\n"+enc.summary(true,false)+" ／ AAC "+enc.aac+" kbps\n\n「配信者準備中」で開始します。動画・画面共有・iPhone・Android受信・USB・ゲーム・STUDIO は配信中に選びます。キャスト音声は接続時に選択できます。解説マイクは待機中も有効です。\n\n自動停止までの時間");
         body.addView(note);
+        if(avatar!=null && avatar.model.enabled)note.setText("VTuber 表示オン　／　待機中も映ります\n"+note.getText());
         CheckBox vertical=new CheckBox(this);vertical.setText("縦画面で配信（通常は横）");
         CheckBox music=new CheckBox(this);music.setText("待機メロディを流す");music.setChecked(true);
         Spinner limit=new Spinner(this);int[] times={1,3,5,10,15,30,0};
         limit.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,new String[]{"1 分","3 分","5 分","10 分","15 分","30 分","手動で停止"}));
         limit.setSelection(multi?6:1);body.addView(limit,-1,dp(48));
         if(multi && !sr)body.addView(vertical);body.addView(music);
-        CheckBox audio=new CheckBox(this);audio.setText(multi?"動画と STUDIO の音を送る":"作品の音を送る");audio.setChecked(true);body.addView(audio);
+        if(multi){
+            music.setText("待機メロディを流す（共通BGMが優先）");
+            bgmSettings=new BgmSettings(this);
+            body.addView(bgmSettings.button(this),-1,dp(48));
+        }
+        CheckBox audio=new CheckBox(this);audio.setText(multi?"動画・ゲーム・STUDIO の音を送る":"作品の音を送る");audio.setChecked(true);body.addView(audio);
         CheckBox mic=new CheckBox(this);mic.setText("解説マイクを使う（配信中も切替可）");body.addView(mic);
-        Button effects=new Button(this);effects.setAllCaps(false);effects.setText(VoiceFxDialog.label(this));body.addView(effects);
-        effects.setOnClickListener(v->new VoiceFxDialog(this,()->effects.setText(VoiceFxDialog.label(this))));
         TextView warning=new TextView(this);warning.setTextColor(0xffffb387);
         warning.setText("リハーサルは外部送信なし。自動停止の対象はこのアプリからの送信です。公開範囲やアーカイブは配信先で確認してください。「作品変更」で準備中になり、ファイル選択中も配信を続けます。通常のアプリ切替では停止します。");
         if(multi)warning.setText("リハーサルは外部送信なし。アプリを離れても配信は継続します。終了は上部または通知の「配信停止」で。画面共有の終了だけでは待機に戻ります。");
@@ -189,7 +213,8 @@ public final class StudioActivity extends Activity {
         if(multi)warning.append("\n長時間の配信は「手動で停止」を選択。ロックで画面共有が終了すると待機に戻ります。待機・動画などのバックグラウンド送信には Android 15 以降で原則 24 時間に計 6 時間の制限があります。");
         body.addView(warning);
         LanServer[] choice={null};
-        Button test=new Button(this);test.setText("Wi-Fi テスト ／ 別のスマホで見る");body.addView(test,0);
+        Button test=new Button(this);test.setText("Wi-Fi テスト ／ 別のスマホで見る");
+        PressHelp.bind(this,test,"Wi-Fi テスト　／　別のスマホで見る");body.addView(test,0);
         DialogInterface.OnClickListener action=(d,which)->{
             boolean offline=which==DialogInterface.BUTTON_NEUTRAL;
             if(mic.isChecked() && checkSelfPermission(Manifest.permission.RECORD_AUDIO)!=PackageManager.PERMISSION_GRANTED){
@@ -216,6 +241,7 @@ public final class StudioActivity extends Activity {
                         feed=new StudioFeed(web,w,h,enc.fps,job.program,offline && job.lan==null,cache);
                         job.desk.select(SourceSwitch.STUDIO,feed);
                     }
+                    if(avatar!=null)avatar.bind(job);
                     panel.bind(job);
                     if(!offline && prefs.getBoolean("adapt",true) && enc.kbps>48){job.capKey=cap;job.show.net.uplink.enabled=true;}
                     Broadcast.active=job;until=0;go.setText("■ 停止");micControl.update(settings,job);
@@ -257,8 +283,13 @@ public final class StudioActivity extends Activity {
         if(feed!=null){Trace.note("STUDIO "+feed.summary());feed.close();feed=null;if(!rendererGone)web.evaluateJavascript("window.vcStop && vcStop()",null);}
     }
     private void stopNow(){if(job!=null && !job.done)job.stop();detach();}
-    protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);if(panel==null || !panel.result(code,result,data))files.result(code,result,data);}
-    protected void onResume(){super.onResume();visible=true;micControl.resume(job);comments.bind(job);if(!rendererGone)web.onResume();if(panel!=null)panel.resume();}
+    protected void onActivityResult(int code,int result,Intent data){super.onActivityResult(code,result,data);
+        if(code==BgmSettings.PICK){
+            if(bgmSettings==null)bgmSettings=new BgmSettings(this);
+            bgmSettings.result(this,result,data);return;
+        }
+        if(code==AvatarPanel.PICK && avatar!=null){avatar.result(result,data);return;}if(panel==null || !panel.result(code,result,data))files.result(code,result,data);}
+    protected void onResume(){super.onResume();visible=true;if(avatar!=null)avatar.pads();micControl.resume(job);comments.bind(job);if(!rendererGone)web.onResume();if(panel!=null)panel.resume();}
     protected void onPause(){micControl.pause();visible=false;super.onPause();}
     protected void onStop(){
         micControl.stop();
@@ -267,6 +298,7 @@ public final class StudioActivity extends Activity {
         if(!rendererGone)web.onPause();super.onStop();
     }
     public void onBackPressed(){
+        if(panel!=null && panel.previewBack())return;
         if(job!=null){
             if(multi || job.desk!=null)new AlertDialog.Builder(this).setTitle("配信を終了しますか？").setNegativeButton("続ける",null)
                 .setPositiveButton("配信停止",(d,i)->stopNow()).show();
@@ -276,6 +308,9 @@ public final class StudioActivity extends Activity {
             .setNegativeButton("編集に戻る",null).setPositiveButton("終了",(d,i)->finish()).show();
     }
     protected void onDestroy(){
+        if(mixer!=null)mixer.close();
+        if(avatar!=null)avatar.destroy();
+        if(panel!=null)panel.destroy();
         if(hubs!=null){hubs.close();if(!rendererGone)web.removeJavascriptInterface("StudioHubs");}
         if(portal!=null)portal.destroy();
         if((multi || choosing()) && !isFinishing() && job!=null && !job.done){

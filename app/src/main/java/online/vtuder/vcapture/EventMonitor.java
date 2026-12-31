@@ -49,7 +49,10 @@ final class EventMonitor {
     }
     private Button button(LinearLayout bar,String name,float weight,View.OnClickListener click){
         Button b=new Button(host);b.setAllCaps(false);b.setText(name);b.setTextSize(13);b.setTextColor(MINT);
-        b.setBackgroundColor(PANEL);b.setPadding(0,0,0,0);b.setOnClickListener(click);flex(bar,b,weight);return b;
+        b.setBackgroundColor(PANEL);b.setPadding(0,0,0,0);b.setOnClickListener(click);flex(bar,b,weight);
+        if(name.equals("表示を固定"))PressHelp.bind(host,b,()->frozen?"最新に戻る":"表示を固定");
+        else PressHelp.bind(host,b,name);
+        return b;
     }
     private void secure(AlertDialog d){d.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);d.show();}
     private void notice(String msg){Toast.makeText(host.getApplicationContext(),msg,Toast.LENGTH_LONG).show();}
@@ -138,14 +141,14 @@ final class EventMonitor {
     private void detail(RoomEvents.Row r){
         if(r==null)return;
         ScrollView scroll=new ScrollView(host);
-        TextView raw=text(clock.format(new Date(r.at))+"　#"+r.id+"\n端末内のみ・共有用ZIPでは値を伏せます\n\n"+r.raw,14,WHITE);
+        TextView raw=text(clock.format(new Date(r.at))+"　#"+r.id+"\n端末内のみ・共有用ZIPでは値を伏せます\n\n"+(r.message.isEmpty()?"":r.message+"\n\n")+r.raw+view.nearby(r),14,WHITE);
         raw.setTypeface(Typeface.MONOSPACE);raw.setPadding(dp(14),dp(12),dp(14),dp(20));
         raw.setTextDirection(View.TEXT_DIRECTION_LTR);scroll.addView(raw);
         secure(new AlertDialog.Builder(host).setTitle(RoomEvents.label(r.type)).setView(scroll).setPositiveButton("閉じる",null).create());
     }
     private void clear(){
         secure(new AlertDialog.Builder(host).setTitle("モニターの履歴を消去")
-            .setMessage("すべての t の履歴を消去し、この後の受信から記録します。コメント・ギフト一覧と保存済みZIPは残ります。")
+            .setMessage("すべての t の履歴を消去し、この後の受信から記録します。コメント・ギフト・イベントの一覧と保存済みZIPは残ります。")
             .setNegativeButton("戻る",null).setPositiveButton("消去",(d,i)->{
                 events.clear();view=events.snapshot();frozen=false;filter(false,Collections.emptySet());
             }).create());
@@ -154,7 +157,7 @@ final class EventMonitor {
         final RoomEvents.Snapshot source=view;
         final List<RoomEvents.Row> selected=rows;
         String mode=unknownOnly?"unhandled":types.isEmpty()?"all":"selected";
-        String msg="受信順・経過時間・t・項目構造とギフトの一部数値を保存します。名前・本文・接続情報・生のJSONは含めません。\n\nダウンロード / VCapture に保存後、共有先を選べます。";
+        String msg="受信順・経過時間・t・項目構造とギフトの一部数値を保存します。t=100を含む場合は、公式画面のAPIの種類と相対時刻も含みます。名前・本文・接続情報・生のJSONは含めません。\n\nダウンロード / VCapture に保存後、共有先を選べます。";
         if(frozen)msg="表示固定時点の履歴です。固定後の新着は含みません。\n\n"+msg;
         AlertDialog.Builder d=new AlertDialog.Builder(host).setTitle("解析用ZIPの保存範囲").setMessage(msg)
             .setNegativeButton("戻る",null).setPositiveButton("全件 "+source.all.size()+"件",(w,i)->write(source,source.all,"all"));
@@ -218,7 +221,9 @@ final class EventMonitor {
             TextView header=(TextView)box.getChildAt(0);
             header.setTextColor(RoomEvents.known(row.type)?MINT:GOLD);
             header.setText(clock.format(new Date(row.at))+"　"+RoomEvents.label(row.type));
-            ((TextView)box.getChildAt(1)).setText("#"+row.id+"　"+row.keys);
+            TextView detail=(TextView)box.getChildAt(1);
+            detail.setMaxLines(row.message.isEmpty()?1:3);
+            detail.setText("#"+row.id+"　"+(row.message.isEmpty()?row.keys:row.message));
             return box;
         }
     }

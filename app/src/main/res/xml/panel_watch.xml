@@ -1,0 +1,6 @@
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/panel_explain"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeViewScrolled|typeViewFocused"
+    android:packageNames="com.android.systemui,com.miui.systemui,com.oplus.systemui,com.huawei.systemui,com.samsung.android.systemui"
+    android:notificationTimeout="0" android:canRetrieveWindowContent="false"
+    android:accessibilityFeedbackType="feedbackGeneric" android:isAccessibilityTool="false" />

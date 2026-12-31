@@ -8,11 +8,15 @@ import java.io.*;
 
 /** Only the live session is held by the service. No activity or secret goes into a saved state. */
 final class Broadcast {
-    static final int FILE=0,SCREEN=1,USB=2,STUDIO=3,SWITCH=4;
+    static final int FILE=0,SCREEN=1,USB=2,STUDIO=3,SWITCH=4,CAST=5,ANDROID_CAST=6;
+    final BgmPlayer bgm;
+    CastWire.Sender castOut;
+    volatile AvatarEngine avatar;
     final RoomInbox inbox=new RoomInbox();
     final GiftImages<android.graphics.Bitmap> gifts;
     void onAir(){
         if(live)return;
+        if(!rehearsal)inbox.history=ListenerHistory.session(app);
         try{inbox.start(RoomPanel.read(app),rehearsal,pass);}
         catch(RuntimeException ignored){Trace.note("コメント受信の初期化に失敗");}
         if(linked)status="RTMP送信中・公開は公式画面で確認";
@@ -94,7 +98,7 @@ final class Broadcast {
         inbox.images=gifts;
         mode=type;width=w;height=h;density=dpi;uri=file;usb=camera;
         program=source;address=endpoint;mix=controls;encoding=options;
-        mix.effects.set(VoiceFxDialog.load(app));
+        bgm=mode==FILE || mode==STUDIO?null:new BgmPlayer(app,mix);
         tools=new RemoteTools(r->main.post(r),mix,on->MicControl.remote(this,on),
             ()->this==active && live && !done && !show.stopped);
         mirror=new LivePreview(options.interval);show.net.mirror=mirror;
@@ -112,11 +116,16 @@ final class Broadcast {
     }
     synchronized void stop(){
         if(done)return;
+        if(bgm!=null)bgm.close();
+        if(castOut!=null)new Thread(castOut::close,"Stop cast").start();
         status="停止中…";disconnectRemote(remote);mix.mic.close();show.cancel();if(lan!=null)lan.close();if(lookup!=null)lookup.cancel();
         if(!launched)finish("配信をキャンセルしました");
     }
     synchronized void finish(String text){
         if(done)return;
+        if(bgm!=null)bgm.close();
+        if(castOut!=null)new Thread(castOut::close,"Close cast").start();
+        inbox.onReaction=null;inbox.onProjection=null;if(avatar!=null)avatar.ended(this);
         disconnectRemote(remote);mix.mic.close();inbox.close();address=null;status=stopReason==null?text:stopReason;live=false;done=true;
         if(active==this)active=null;
         if(desk!=null)main.post(()->SwitchService.end(this));
@@ -136,6 +145,10 @@ final class Broadcast {
                 lan.open(name->app.getAssets().open(name),encoding.interval);
                 show.net.tap=lan;
             }
+            if(castOut!=null){
+                if(!rehearsal || mode!=SCREEN || lan!=null || linked)throw new Trace.Fault("キャスト送信設定を確認してください");
+                show.net.tap=castOut;castOut.watch();
+            }
             if(this.desk!=null)this.desk.prepare();
             if(show.stopped)return;
             if(lookup!=null){
@@ -150,8 +163,9 @@ final class Broadcast {
                 Trace.note("✓ SHOWROOM 配信先取得成功  "+(address.tls?"RTMPS":"RTMP"));
             }
             Trace.step("音声入力の準備");status="音声を準備中…";desk.studio=program?studio:null;
-            desk.switcher=this.desk;
-            desk.prepare(app,uri,projection,mode!=STUDIO && mode!=SWITCH && program,encoding.aac);
+            desk.switcher=this.desk;desk.privacy=tools;
+            if(bgm!=null && castOut==null){desk.bgm=bgm;bgm.start();}
+            desk.prepare(app,uri,projection,mode!=STUDIO && this.desk==null && program,encoding.aac);
             show.net.setEncodingRates(pass?0:encoding.kbps,encoding.aac);
             status=rehearsal?"リハーサル準備中…":"映像と配信先を準備中…";
             if(mode==FILE && pass){
@@ -192,7 +206,8 @@ final class Broadcast {
             if(lan!=null){
                 String report=lan.report();Trace.note("Wi-Fi テスト終了  "+report);
                 finish((failed?result:"Wi-Fi テスト終了")+"\n"+report);
-            }else if(rehearsal && (show.stopped || result.equals("最後まで配信しました")))finish("リハーサル終了　外部送信なし");
+            }else if(castOut!=null)finish(failed?"キャストを終了しました。受信端末の状態をご確認ください。\n"+result:"キャスト送信を終了しました");
+            else if(rehearsal && (show.stopped || result.equals("最後まで配信しました")))finish("リハーサル終了　外部送信なし");
             else finish(show.stopped?(linked?"RTMP送信終了・公式のライブ終了も確認してください":"配信を停止しました"):result);
         }
     }

@@ -81,7 +81,7 @@ final class RoomDirectory {
             c.setRequestProperty("Accept","application/json");
             c.setRequestProperty("Accept-Language","ja-JP,ja;q=0.9");
             c.setRequestProperty("Cache-Control","no-cache");
-            c.setRequestProperty("User-Agent","VCaptureLive/0.8.15 (Android)");
+            c.setRequestProperty("User-Agent","VCaptureLive/0.8.34 (Android)");
             if(c.getResponseCode()!=200)throw new IOException();
             return new RoomDirectory(new JSONObject(read(c.getInputStream(),6*1024*1024)));
         }finally{c.disconnect();}

@@ -9,7 +9,7 @@ import org.json.JSONArray;
 
 /** Extract just the editor modules. The host, bridge, dependency versions and HTML are APK-owned. */
 final class StudioArchive {
-    static final String BUNDLED="8.2.0";
+    static final String BUNDLED="8.4.2";
     static final String MODULE="(?:vendor/)?[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,100}[.]js";
     static final String VERSION="[0-9]{1,4}(?:[.][0-9]{1,4}){2,3}";
     private static final String ROOT="vermilion-studio/assets/studio/";
