@@ -22,6 +22,7 @@ final class AudioDesk implements Show.Audio,Closeable {
     private AudioRecord source;
     private AudioDeviceInfo usbDevice;
     private AudioManager manager;
+    private Context app;
     private boolean usbInput;
     private long usbGrace,usbCheck;
     private boolean eos,ended,encoded,started;
@@ -44,7 +45,7 @@ final class AudioDesk implements Show.Audio,Closeable {
             enc=MediaCodec.createEncoderByType("audio/mp4a-latm");
             enc.configure(output,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE);enc.start();
         }catch(Exception ex){EncoderSetup.codecError(ex);throw new Problem("AAC "+audioKbps+" kbps の初期化に失敗しました。音声ビットレートを変更してください。");}
-        manager=ctx.getSystemService(AudioManager.class);
+        app=ctx.getApplicationContext();manager=ctx.getSystemService(AudioManager.class);
         usbInput=uri==null && projection==null && switcher==null && studio==null && program;
         for(AudioDeviceInfo d:manager.getDevices(AudioManager.GET_DEVICES_INPUTS)){
             int type=d.getType();
@@ -66,6 +67,12 @@ final class AudioDesk implements Show.Audio,Closeable {
         try{recorder.release();}catch(RuntimeException ignored){}
     }
     private LiveMic.Source openMic()throws Exception{
+        // The USB capture mode owns the USB audio device, so it keeps the ordinary microphone.
+        if(!usbInput && FxRig.wanted(app)){
+            FxRig rig=FxRig.get(app);mix.instrument=()->rig.usbInput;
+            Trace.note("解説マイクにエフェクターの音を使用");return rig.source(rate);
+        }
+        mix.instrument=()->false;
         AudioDeviceInfo built=null,headset=null;
         for(AudioDeviceInfo d:manager.getDevices(AudioManager.GET_DEVICES_INPUTS)){
             if(d.getType()==AudioDeviceInfo.TYPE_BUILTIN_MIC)built=d;

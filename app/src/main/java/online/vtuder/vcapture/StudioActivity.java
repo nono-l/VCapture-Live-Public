@@ -205,6 +205,8 @@ public final class StudioActivity extends Activity {
         }
         CheckBox audio=new CheckBox(this);audio.setText(multi?"動画・ゲーム・STUDIO の音を送る":"作品の音を送る");audio.setChecked(true);body.addView(audio);
         CheckBox mic=new CheckBox(this);mic.setText("解説マイクを使う（配信中も切替可）");body.addView(mic);
+        Button effector=new Button(this);effector.setAllCaps(false);effector.setText("エフェクター（USB楽器・マイク）　›");body.addView(effector);
+        effector.setOnClickListener(v->new FxDialog(this));
         TextView warning=new TextView(this);warning.setTextColor(0xffffb387);
         warning.setText("リハーサルは外部送信なし。自動停止の対象はこのアプリからの送信です。公開範囲やアーカイブは配信先で確認してください。「作品変更」で準備中になり、ファイル選択中も配信を続けます。通常のアプリ切替では停止します。");
         if(multi)warning.setText("リハーサルは外部送信なし。アプリを離れても配信は継続します。終了は上部または通知の「配信停止」で。画面共有の終了だけでは待機に戻ります。");

@@ -2,6 +2,17 @@
 
 通常版 online.vtuder.vcapture.live、versionCode 47。次回は48以上。
 
+エフェクター（USBオーディオインターフェース・マイク）
+FxChain が並び順と値、FxEngine が上から順の音声処理、FxRig が機器の選択とモニター、FxDialog が画面です。FxIo は rig/fx_io.c（AAudio）を呼びます。libvcfx.so はビルド済みで、作り直すときだけ ANDROID_NDK_HOME を設定して bash rig/build.sh を使います。AudioDesk.openMic が解説マイクの代わりに加工後の音を受け取ります。テストは bash tests/FxTest.sh。実機と実際のUSB機器では未確認です。
+
+■ エフェクターの使い方
+1. USBオーディオインターフェースをつなぎ、トップ画面の「エフェクター」を開きます。機種の指定はありません。Androidが標準で認識するUSBオーディオ機器が対象です。
+2. ベースやマイクを挿した「入力1」「入力2」を選びます。
+3. 「おすすめ」から並びを選ぶか、「エフェクトを足す」で追加します。上から順にかかり、↑↓で入れ替え、オン・オフで切り替えます。名前をタップすると調整できます。最大16段です。
+4. インターフェースのヘッドホン端子か有線イヤホンで聞きます。Bluetoothは遅れが大きく演奏に向きません。スマホのマイクとスピーカーの組み合わせでは、鳴き防止のためモニターを止めます。
+配信では「配信の解説マイクとしてこの音を送る」をオンにして、通常どおりマイクをオンにします。USB入力の演奏中は入力音やBGMを自動で下げません。画面の遅れの数値は端末が返す推定値です。処理はモノラルです。
+USB映像の専用モードではUSB音声を映像側が使うため、エフェクターは配信に入らず通常のマイクになります。
+
 v0.8.34　共通BGM・複数プレイリスト・配信ミキサー
 BgmSettings が端末のドキュメント参照とリストごとの再生設定を保存します。BgmPlayer が AudioDesk の音声トラックを別スレッドで読み込み、BgmStream がステレオ48 kHzへ変換します。8～96 kHz、モノラル・ステレオ、デコード後16bit PCMに対応します。BgmOrder は順番をPCMブロックごとに保持します。テストは bash tests/BgmTest.sh、bash tests/MicTest.sh、bash tests/SwitchTest.sh、bash tests/StandbyTest.sh。
 

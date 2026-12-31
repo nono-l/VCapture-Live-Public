@@ -8,6 +8,8 @@ final class Commentary {
     volatile boolean duck=true,loop;
     volatile int bgmVolume=25,voice=100,music=80,master=100,peak,inputPeak;
     volatile long elapsed;
+    /** An instrument is played along with the backing, so it must not push it down. */
+    volatile java.util.function.BooleanSupplier instrument=()->false;
     private float attenuation=1f;
     private int hold;
     // Zero is "follow the original input slider". Store a real mute as 1.
@@ -52,7 +54,7 @@ final class Commentary {
         if(active)for(int i=0;i<frames;i++)max=Math.max(max,Math.abs((int)mono[i]));
         peak=max;
         if(max>1100)hold=rate/3;
-        float target=active && duck && hold>0?.30f:1f;
+        float target=active && duck && hold>0 && !instrument.getAsBoolean()?.30f:1f;
         hold=Math.max(0,hold-frames);
         float voiceGain=active?micLevel*.01f:0, musicGain=programLevel*.01f,finalGain=outLevel*.01f;
         int raw=0,input=0,output=0;

@@ -122,6 +122,10 @@ public class MainActivity extends Activity implements Input.Listener {
             if(Broadcast.active!=null){toast("配信終了後に更新してください");return;}
             startActivity(new Intent(this,StudioUpdateActivity.class));
         });versions.setTextColor(0xffb3daff);add(page,versions,8,46);
+        Button effector=button("エフェクター　/　USBでベースやマイクを鳴らす   ›",PANEL,v->{
+            if(input!=null || recorder!=null){toast("USB映像の接続を終了してからお使いください");return;}
+            new FxDialog(this);
+        });effector.setTextColor(MINT);add(page,effector,8,46);
         Button guide=button("スマホ回線で画質を保つコツ   ›",PANEL,v->StreamGuide.open(this));
         guide.setTextColor(MINT);add(page,guide,8,46);
         FrameLayout stage=new FrameLayout(this){
