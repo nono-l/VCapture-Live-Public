@@ -33,6 +33,9 @@ public final class FxTest {
         return out;
     }
 
+    /** A room which favours one tone. */
+    static final class Biquads{final FxEngine.Biquad f=new FxEngine.Biquad();Biquads(){f.band(false,900,2,R);}float step(float v){return f.step(v);}}
+
     public static void main(String[] a){
         // Empty list and switched-off effects.
         float[] in=string(110,R);
@@ -137,6 +140,24 @@ public final class FxTest {
             double g=db(rms(left,4*R,5*R-3000),rms(near,4*R,5*R-3000));ok(g<-9,"streams "+shift+" samples apart: TV "+Math.round(g)+" dB, delay "+c.delay);
         }
         FxCancel.Study same=new FxCancel.Study(R);same.add(show,show,5*R);ok(same.solve()==null && same.problem!=null,"one microphone sent twice is refused");
+        float[] words=string(180,6*R);for(int i=0;i<words.length;i++)words[i]*=i%(R/2)<R*2/5?.6f:.01f;
+        float[] said=words.clone();new FxEngine.Calm(R).run(said,said.length);ok(Math.abs(db(rms(said,0,6*R),rms(words,0,6*R)))<.2,"speech with pauses is not turned down");
+        // Microphone and loudspeaker in one room: the loop alone runs away, the guard holds it.
+        for(int late:new int[]{40,200}){
+            double[] end=new double[2];
+            for(int g=0;g<2;g++){
+                FxEngine guard=engine(FxChain.EMPTY.add("howl","速さ",1,"深さ",.8,"ホールド",.7).add("limiter","シーリング",-6));
+                FxEngine.Calm calm=new FxEngine.Calm(R);Biquads air=new Biquads();float[] mic=new float[10*R],b=new float[96];int lag=late*R/1000;Random n=new Random(9);
+                float[] out=new float[mic.length];
+                for(int i=0;i+96<=mic.length;i+=96){
+                    for(int j=0;j<96;j++){int k=i+j;b[j]=(float)(n.nextGaussian()*.001)+(k<lag?0:1.4f*air.step(out[k-lag]));}
+                    if(g==1){guard.process(b,96);calm.run(b,96);}else for(int j=0;j<96;j++)b[j]=Math.max(-.5f,Math.min(.5f,b[j]));
+                    System.arraycopy(b,0,out,i,96);
+                }
+                end[g]=rms(out,8*R,10*R);
+            }
+            ok(db(end[1],1)<-30,"speaker feedback after "+late+" ms: "+Math.round(db(end[0],1))+" dB alone, "+Math.round(db(end[1],1))+" dB guarded");
+        }
         // Saving.
         for(int i=0;i<FxChain.PRESETS.length;i++){FxChain c=FxChain.preset(i);if(!FxChain.decode(c.encode()).encode().equals(c.encode()))throw new AssertionError("save "+i);}
         FxChain t=FxChain.preset(2);t=t.enable(t.slots.get(1).id,false);ok(FxChain.decode(t.encode()).encode().equals(t.encode()),"save and load");

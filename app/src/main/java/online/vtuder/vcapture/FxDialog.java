@@ -21,7 +21,7 @@ final class FxDialog {
     private final TextView state,meter,count,heading,places;
     private final LinearLayout both;private final Button[] sides=new Button[2];
     private final CheckBox clean,played;private final Button learn,forget;private Dialog editor;private int shown;private boolean mic,held;
-    private final Button[] inputs=new Button[3],channels=new Button[3],outputs=new Button[3];
+    private final Button[] inputs=new Button[3],channels=new Button[3],outputs=new Button[5];
     private final Object key=new Object();
     private FxChain other;
     private boolean waiting;
@@ -64,7 +64,7 @@ final class FxDialog {
         state=text(page,"",13,MINT,6);state.setMinLines(2);meter=text(page,"",13,TEXT,2);meter.setTypeface(android.graphics.Typeface.MONOSPACE);
 
         text(page,"入力",15,TEXT,10);
-        String[] in={"自動","USBオーディオIF","スマホのマイク"},ch={"入力1","入力2","1と2を同時に"},out={"自動","USBオーディオIF","スマホ側"};
+        String[] in={"自動","USBオーディオIF","スマホのマイク"},ch={"入力1","入力2","1と2を同時に"},out={"自動","USBオーディオIF","有線イヤホン","Bluetooth","スマホのスピーカー"};
         LinearLayout r=row(page);for(int i=0;i<3;i++){int n=i;inputs[i]=button(r,in[i],0,()->{rig.input=n;device();});}
         r=row(page);for(int i=0;i<3;i++){int n=i;channels[i]=button(r,ch[i],0,()->{rig.solo(-1);rig.save();rig.channel=n;switched();});}
 
@@ -82,17 +82,26 @@ final class FxDialog {
         r=row(page);button(r,"おすすめ",0,this::presets);button(r,"保存・読み出し",0,this::library);
         compare=button(r,"",0,this::compare);
 
-        text(page,"弾きながら聞く（モニター）",15,TEXT,14);
-        check("加工後の音をイヤホンやUSBから鳴らす",rig.monitor,v->{rig.monitor=v;device();});
-        r=row(page);for(int i=0;i<3;i++){int n=i;outputs[i]=button(r,out[i],0,()->{rig.output=n;device();});}
-        TextView loud=text(page,"",13,SUB,6);SeekBar volume=new SeekBar(host);volume.setMax(100);volume.setProgress(rig.volume);volume.setContentDescription("モニター音量");page.addView(volume,-1,dp(38));
-        loud.setText("モニター音量　"+rig.volume+"%");
+        text(page,"音を鳴らす（配信していなくても使えます）",15,TEXT,14);
+        check("加工後の音を鳴らす",rig.monitor,v->{rig.monitor=v;device();});
+        TextView loud=new TextView(host);SeekBar volume=new SeekBar(host);
+        for(int i=0;i<5;i++){
+            int n=i;if(i%3==0)r=row(page);
+            outputs[i]=button(r,out[i],0,()->{
+                rig.output=n;
+                // A microphone next to a loudspeaker starts quietly.
+                if(n>=FxRig.WIRELESS_OUT && !rig.instrument() && rig.volume>40){rig.volume=40;volume.setProgress(40);toast("ハウリングを防ぐため音量を40%にしました。少しずつ上げてください");}
+                device();
+            });
+        }
+        loud.setTextSize(13);loud.setTextColor(SUB);loud.setPadding(0,dp(6),0,dp(4));page.addView(loud,-1,-2);volume.setMax(100);volume.setProgress(rig.volume);volume.setContentDescription("モニター音量");page.addView(volume,-1,dp(38));
+        loud.setText("音量　"+rig.volume+"%");
         volume.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar b,int n,boolean user){rig.volume=n;loud.setText("モニター音量　"+n+"%");}
+            public void onProgressChanged(SeekBar b,int n,boolean user){rig.volume=n;loud.setText("音量　"+n+"%");}
             public void onStartTrackingTouch(SeekBar b){}
             public void onStopTrackingTouch(SeekBar b){rig.save();}
         });
-        text(page,"有線イヤホンかUSBオーディオIFのヘッドホン端子を使ってください。Bluetoothは大きく遅れます。IFに「ダイレクトモニター」があるときは切ると、加工後の音だけになります。",12,SUB,2);
+        text(page,"マイクをスピーカーで鳴らすとハウリングしやすいので、離して小さめの音から始めてください。鳴きそうな音は自動で抑えます。画面を閉じると音も止まります（配信で使用中を除く）。IFに「ダイレクトモニター」があるときは切ると、加工後の音だけになります。",12,SUB,2);
         check("配信の解説マイクとしてこの音を送る",rig.live,v->{rig.live=v;rig.save();});
         text(page,"配信では、これまで通りマイクをオンにすると送られます。上の切り替えは次にマイクをオンにしたときから効きます。",12,SUB,2);
 
@@ -151,7 +160,7 @@ final class FxDialog {
         else if(!rig.running)s=rig.status;
         else{
             float effects=rig.latencyMs();
-            s=rig.inputName+" → "+rig.outputName+(rig.ioDelay<0?"":"\n弾いてから聞こえるまで 約 "+Math.round(rig.ioDelay+effects)+" ms"+(effects>3?"（うちエフェクト "+Math.round(effects)+" ms）":"")+(rig.dropouts>0?"　音切れ "+rig.dropouts:""));
+            s=rig.inputName+" → "+rig.outputName+(rig.ioDelay<0?"":"\n弾いてから聞こえるまで 約 "+Math.round(rig.ioDelay+effects)+" ms"+(effects>3?"（うちエフェクト "+Math.round(effects)+" ms）":"")+(rig.wireless()?"＋Bluetooth機器の遅れ":"")+(rig.dropouts>0?"　音切れ "+rig.dropouts:""));
             if(!rig.status.isEmpty())s+="\n"+rig.status;
         }
         if(!s.contentEquals(state.getText()))state.setText(s);
@@ -160,7 +169,8 @@ final class FxDialog {
     }
     private void refresh(){
         power.setText(rig.on?"エフェクト ON":"エフェクト OFF");mark(power,rig.on);
-        for(int i=0;i<3;i++){mark(channels[i],rig.channel==i || i==0 && rig.second && rig.channel==2);mark(inputs[i],rig.input==i);mark(outputs[i],rig.output==i);}
+        for(int i=0;i<3;i++){mark(channels[i],rig.channel==i || i==0 && rig.second && rig.channel==2);mark(inputs[i],rig.input==i);}
+        for(int i=0;i<5;i++)mark(outputs[i],rig.output==i);
         explain();
         heading.setText("エフェクト（上から順）　"+rig.target());
         channels[2].setVisibility(rig.second?View.GONE:View.VISIBLE);

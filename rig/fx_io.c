@@ -15,7 +15,7 @@ static AAudioStream *start(int input,int device,int channels,int rate,int preset
     AAudioStreamBuilder_setChannelCount(b,channels);
     AAudioStreamBuilder_setSampleRate(b,rate);
     AAudioStreamBuilder_setFormat(b,AAUDIO_FORMAT_PCM_FLOAT);
-    AAudioStreamBuilder_setPerformanceMode(b,AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
+    AAudioStreamBuilder_setPerformanceMode(b,preset<0?AAUDIO_PERFORMANCE_MODE_NONE:AAUDIO_PERFORMANCE_MODE_LOW_LATENCY);
     AAudioStreamBuilder_setSharingMode(b,AAUDIO_SHARING_MODE_EXCLUSIVE); /* falls back to shared */
     if (input) AAudioStreamBuilder_setInputPreset(b,preset);
     else {AAudioStreamBuilder_setUsage(b,AAUDIO_USAGE_MEDIA);AAudioStreamBuilder_setContentType(b,AAUDIO_CONTENT_TYPE_MUSIC);}
@@ -63,7 +63,8 @@ FN(jint,readPair)(JNIEnv *env,jclass c,jlong h,jfloatArray data,jint frames) {
 }
 FN(jboolean,monitor)(JNIEnv *env,jclass c,jlong h,jint device,jint rate) {
     Rig *r=(Rig*)(intptr_t)h;
-    end(r->out);r->out=start(0,device,2,rate,0);r->xruns=0;
+    end(r->out);r->out=start(0,device,2,rate,0);
+    if (!r->out) r->out=start(0,device,2,rate,-1); /* some Bluetooth outputs refuse low latency */r->xruns=0;
     if (!r->out) return JNI_FALSE;
     r->outBurst=AAudioStream_getFramesPerBurst(r->out);
     int size=r->outBurst*2;if (size<r->burst+r->outBurst) size=r->burst+r->outBurst;
@@ -90,7 +91,8 @@ FN(jint,write)(JNIEnv *env,jclass c,jlong h,jfloatArray mono,jint frames) {
     if (x>r->xruns) {
         r->xruns=x;
         int size=AAudioStream_getBufferSizeInFrames(r->out)+r->outBurst;
-        if (size<=48*30) AAudioStream_setBufferSizeInFrames(r->out,size);
+        /* Bluetooth and other slow outputs have large bursts. */
+        if (size<=48*30 || size<=r->outBurst*4) AAudioStream_setBufferSizeInFrames(r->out,size);
     }
     return n;
 }

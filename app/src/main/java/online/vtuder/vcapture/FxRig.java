@@ -11,17 +11,21 @@ import java.util.*;
  * visible or a broadcast uses it, and there is only one, so both hear the same sound.
  */
 final class FxRig {
-    static final int RATE=48000,AUTO=0,USB=1,PHONE=2;
+    static final int RATE=48000,AUTO=0,USB=1,PHONE=2,WIRED=2,WIRELESS_OUT=3,SPEAKER=4;
     private static FxRig instance;
     static synchronized FxRig get(Context c){if(instance==null)instance=new FxRig(c.getApplicationContext());return instance;}
     /** Nothing changes for people who have not set the effector up. */
     static boolean wanted(Context c){SharedPreferences p=store(c);return FxIo.READY && p.contains("live") && p.getBoolean("live",true);}
     static SharedPreferences store(Context c){return c.getSharedPreferences("effector",Context.MODE_PRIVATE);}
 
+    /** Only on the way to a loudspeaker. The broadcast does not go through it. */
+    static final FxChain GUARD=FxChain.EMPTY.add("howl","速さ",1,"深さ",.8,"ホールド",.7).add("limiter","シーリング",-6);
     private final Context app;private final SharedPreferences prefs;private final AudioManager manager;
     // Input 1 and 2 of an interface have their own list. Anything with one input uses the first.
     private final FxEngine[] engines={new FxEngine(RATE),new FxEngine(RATE)};
-    private final FxEngine sum=new FxEngine(RATE);
+    private final FxEngine sum=new FxEngine(RATE),guard=new FxEngine(RATE);
+    private final FxEngine.Calm calm=new FxEngine.Calm(RATE);
+    private volatile int inId=-1,outId=-1;private volatile boolean loud;
     private final FxChain[] chains={FxChain.EMPTY,FxChain.EMPTY};
     private final float[][] rooms=new float[2][];
     private final boolean[] played=new boolean[2];
@@ -54,6 +58,11 @@ final class FxRig {
 
     private FxRig(Context c){
         app=c;prefs=store(c);manager=c.getSystemService(AudioManager.class);
+        guard.set(GUARD,true,null);
+        manager.registerAudioDeviceCallback(new AudioDeviceCallback(){
+            public void onAudioDevicesAdded(AudioDeviceInfo[] d){changed();}
+            public void onAudioDevicesRemoved(AudioDeviceInfo[] d){changed();}
+        },new android.os.Handler(android.os.Looper.getMainLooper()));
         on=prefs.getBoolean("on",true);monitor=prefs.getBoolean("monitor",true);live=prefs.getBoolean("live",true);
         input=prefs.getInt("input",AUTO);channel=prefs.getInt("channel",0);output=prefs.getInt("output",AUTO);volume=prefs.getInt("volume",80);
         clean=prefs.getBoolean("clean",false);second=prefs.getBoolean("second",false);
@@ -139,19 +148,33 @@ final class FxRig {
         if(d!=null || input==USB)return d;
         return find(AudioManager.GET_DEVICES_INPUTS,AudioDeviceInfo.TYPE_WIRED_HEADSET,AudioDeviceInfo.TYPE_BUILTIN_MIC);
     }
+    /** A2DP, then the Bluetooth LE speaker and headset of newer Android versions. */
+    private static final int[] WIRELESS={AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,27,26};
+    private static boolean wireless(AudioDeviceInfo d){for(int t:WIRELESS)if(d.getType()==t)return true;return false;}
     private AudioDeviceInfo sink(){
-        AudioDeviceInfo d=output==PHONE?null:find(AudioManager.GET_DEVICES_OUTPUTS,-1);
-        if(d!=null || output==USB)return d;
-        return find(AudioManager.GET_DEVICES_OUTPUTS,AudioDeviceInfo.TYPE_WIRED_HEADPHONES,AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        int o=AudioManager.GET_DEVICES_OUTPUTS;AudioDeviceInfo d=null;
+        if(output==AUTO || output==USB)d=find(o,-1);
+        if(d==null && (output==AUTO || output==WIRED))d=find(o,AudioDeviceInfo.TYPE_WIRED_HEADPHONES,AudioDeviceInfo.TYPE_WIRED_HEADSET);
+        if(d==null && (output==AUTO || output==WIRELESS_OUT))d=find(o,WIRELESS);
+        if(d==null && (output==AUTO || output==SPEAKER))d=find(o,AudioDeviceInfo.TYPE_BUILTIN_SPEAKER);
+        return d;
     }
+    /** Something was plugged in, connected or removed. Only reopens when the choice leads to another device. */
+    private synchronized void changed(){
+        if(!running)return;
+        AudioDeviceInfo in=source(),out=monitor?sink():null;
+        if((in==null?-1:in.getId())!=inId || (out==null?-1:out.getId())!=outId)restart();
+    }
+    /** A microphone and a loudspeaker in one room can feed back. Earphones on Bluetooth look like a speaker. */
+    boolean open(){return loud && !instrument();}
+    boolean wireless(){return outputName.startsWith("Bluetooth");}
     boolean usbConnected(){return find(AudioManager.GET_DEVICES_INPUTS,-1)!=null;}
     private static String name(AudioDeviceInfo d){
         switch(d.getType()){
             case AudioDeviceInfo.TYPE_BUILTIN_MIC:return "スマホのマイク";
             case AudioDeviceInfo.TYPE_BUILTIN_SPEAKER:return "スマホのスピーカー";
             case AudioDeviceInfo.TYPE_WIRED_HEADSET:case AudioDeviceInfo.TYPE_WIRED_HEADPHONES:return "有線イヤホン";
-            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:return "Bluetooth（遅れが大きい）";
+            case AudioDeviceInfo.TYPE_BLUETOOTH_A2DP:case 26:case 27:return "Bluetooth "+d.getProductName();
             default:return "USB "+d.getProductName();
         }
     }
@@ -180,11 +203,12 @@ final class FxRig {
         if(io==0 && channels==2){channels=1;io=FxIo.open(in.getId(),1,RATE,clean && !usb);}
         if(io==0)return name(in)+" を開けません。ほかのアプリが使っていないか確認してください";
         try{
-            String note="";outputName="なし";boolean play=false;
+            String note="";outputName="なし";boolean play=false;inId=in.getId();outId=-1;loud=false;
             if(monitor){
                 AudioDeviceInfo out=sink();
-                if(out==null)note="モニターの出力先がありません";
-                else if(!usb && out.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)note="スピーカーでは鳴き（ハウリング）が起きるため、イヤホンをつなぐとモニターできます";
+                if(out!=null){outId=out.getId();loud=wireless(out) || out.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;}
+                if(out==null)note=output==WIRELESS_OUT?"Bluetoothスピーカーがつながっていません。スマホの設定でつなぐと自動で鳴ります":output==WIRED?"有線イヤホンがつながっていません":output==USB?"USBの音声出力がありません":"音の出力先がありません";
+                else if(!usb && output==AUTO && out.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)note="マイクの音はハウリングしやすいため、自動ではスピーカーから鳴らしません。鳴らすときは出力先で「スマホのスピーカー」を選んでください";
                 else if(FxIo.monitor(io,out.getId(),RATE)){play=true;outputName=name(out);}
                 else note=name(out)+" から音を出せません";
             }
@@ -232,6 +256,7 @@ final class FxRig {
                 feed(x,n);
                 if(play){
                     float gain=volume*volume*1e-4f;for(int i=0;i<n;i++)x[i]*=gain;
+                    if(open()){guard.process(x,n);calm.run(x,n);}
                     if(FxIo.write(io,x,n)<0)return outputName+" が外れました";
                 }
                 long t=System.nanoTime();

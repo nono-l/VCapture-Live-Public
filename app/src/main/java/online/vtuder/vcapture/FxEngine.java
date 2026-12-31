@@ -666,6 +666,19 @@ final class FxEngine {
             }
         }
     }
+    /** Turns a loudspeaker down while the sound never pauses, as feedback does and speech does not. */
+    static final class Calm {
+        private final int block;private int at,steady;private float power,gain=1,g=1;
+        Calm(int rate){block=rate/100;}
+        void run(float[] x,int n){
+            for(int i=0;i<n;i++){
+                power+=x[i]*x[i];g+=(gain-g)*.002f;x[i]*=g;
+                if(++at<block)continue;
+                steady=power/block>1.5e-4f*gain*gain?Math.min(90,steady+1):Math.max(0,steady-5);at=0;power=0;
+                gain=steady>60?Math.max(.01f,gain*.93f):Math.min(1,gain*1.0006f);
+            }
+        }
+    }
     /** Four-point interpolation, only needed when a 44.1 kHz video sets the broadcast rate. */
     static final class Rate {
         private final double step;private double at=0;private final float[] h=new float[4];
